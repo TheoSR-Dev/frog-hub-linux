@@ -42,6 +42,7 @@ public partial class RadialWindow : Window
     private double _scaleY = 1.0;
     private volatile bool _menuVisible;
     private bool _allowExit;
+    private DateTime _shownAtUtc = DateTime.MinValue;
 
     private sealed class WedgeVisual
     {
@@ -79,7 +80,7 @@ public partial class RadialWindow : Window
         Opened += (_, _) => ApplyWindowsExStyle();
         Deactivated += (_, _) =>
         {
-            if (!OperatingSystem.IsWindows() && _menuVisible)
+            if (!OperatingSystem.IsWindows() && _menuVisible && (DateTime.UtcNow - _shownAtUtc).TotalMilliseconds >= 350)
             {
                 DirectDismissRequested?.Invoke();
             }
@@ -262,6 +263,7 @@ public partial class RadialWindow : Window
             Position = new PixelPoint(leftPx, topPx);
         }
 
+        _shownAtUtc = DateTime.UtcNow;
         _menuVisible = true;
         Opacity = 1.0;
         ClearHover();

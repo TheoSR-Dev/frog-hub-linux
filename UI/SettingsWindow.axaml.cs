@@ -33,6 +33,7 @@ public partial class SettingsWindow : Window
         SecondaryHotkeyBox.Text = _draft.SecondaryTextHudHotkey;
         PttHotkeyBox.Text = _draft.PushToTalkHotkey;
         CaptureHotkeyBox.Text = _draft.CaptureHotkey;
+        RadialHotkeyBox.Text = _draft.RadialHotkey;
 
         if (OperatingSystem.IsLinux())
         {
@@ -234,6 +235,7 @@ public partial class SettingsWindow : Window
         _draft.SecondaryTextHudHotkey = (SecondaryHotkeyBox.Text ?? string.Empty).Trim();
         _draft.PushToTalkHotkey = (PttHotkeyBox.Text ?? string.Empty).Trim();
         _draft.CaptureHotkey = (CaptureHotkeyBox.Text ?? string.Empty).Trim();
+        _draft.RadialHotkey = (RadialHotkeyBox.Text ?? string.Empty).Trim();
 
         _draft.RadialEnabled = RadialEnabledChk.IsChecked == true;
         _draft.RadialRestrictToShellSurfaces = RadialShellOnlyChk.IsChecked == true;

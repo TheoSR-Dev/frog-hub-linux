@@ -41,6 +41,7 @@ public partial class FrogHudWindow : Window
     private bool _suppressVolumeEvent;
     private bool _suppressDeactivateHide;
     private bool _allowExit;
+    private DateTime _shownAtUtc = DateTime.MinValue;
 
     public sealed record ObsidianNoteRow(string Name, string RelativePath, string FullPath);
 
@@ -524,6 +525,7 @@ public partial class FrogHudWindow : Window
 
     private void ShowAtTopCenter(bool activateFocus)
     {
+        _shownAtUtc = DateTime.UtcNow;
         ShowActivated = activateFocus;
         Show();
         RepositionTopCenter();
@@ -654,6 +656,11 @@ public partial class FrogHudWindow : Window
     private void OnHudDeactivated(object? sender, EventArgs e)
     {
         if (_isAmbientToastOnly || _suppressDeactivateHide)
+        {
+            return;
+        }
+
+        if ((DateTime.UtcNow - _shownAtUtc).TotalMilliseconds < 350)
         {
             return;
         }

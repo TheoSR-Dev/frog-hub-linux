@@ -72,7 +72,7 @@
                                    Foreground="#34D399"
                                    FontWeight="Bold"
                                    Margin="0,14,0,6" />
-                        <Grid ColumnDefinitions="210,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                        <Grid ColumnDefinitions="210,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="HUD principal :" VerticalAlignment="Center" Margin="0,4" />
                             <TextBox x:Name="TextHotkeyBox" Grid.Row="0" Grid.Column="1" Margin="0,4" />
 
@@ -84,6 +84,9 @@
 
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="Capture d'écran :" VerticalAlignment="Center" Margin="0,4" />
                             <TextBox x:Name="CaptureHotkeyBox" Grid.Row="3" Grid.Column="1" Margin="0,4" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Roue Radiale :" VerticalAlignment="Center" Margin="0,4" />
+                            <TextBox x:Name="RadialHotkeyBox" Grid.Row="4" Grid.Column="1" Margin="0,4" />
                         </Grid>
 
                         <Border x:Name="LinuxWaylandHintBorder"
@@ -95,7 +98,7 @@
                                 CornerRadius="6"
                                 Padding="10">
                             <StackPanel Spacing="3">
-                                <TextBlock Text="LINUX WAYLAND // RACCOURCIS SYSTÈME (IPC CLI)"
+                                <TextBlock Text="LINUX // RACCOURCIS GLOBAUX NATIFS + IPC CLI"
                                            FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
                                            FontSize="11"
                                            FontWeight="Bold"
@@ -103,7 +106,7 @@
                                 <TextBlock TextWrapping="Wrap"
                                            FontSize="11.5"
                                            Foreground="#D1FAE5"
-                                           Text="Sous Wayland, associe tes raccourcis dans Configuration du système → Raccourcis aux commandes suivantes :" />
+                                           Text="Enregistrés automatiquement via KDE KGlobalAccel, XDG GlobalShortcuts Portal (Wayland) ou X11. Tu peux aussi utiliser les commandes CLI suivantes :" />
                                 <TextBlock x:Name="LinuxCliCommandsText"
                                            FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
                                            FontSize="11"

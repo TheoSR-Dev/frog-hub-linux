@@ -149,6 +149,11 @@ public sealed class ConfigService
             config.CaptureHotkey = "Ctrl+Shift+S";
         }
 
+        if (config.RadialHotkey is null)
+        {
+            config.RadialHotkey = "Alt+R";
+        }
+
         if (string.IsNullOrWhiteSpace(config.ObsidianVaultPath))
         {
             var detected = DetectObsidianVaultPath();

@@ -114,4 +114,33 @@ public class LinuxPlatformTests
     {
         Assert.True(AutonomyPolicy.RequiresConfirmation("run_shell"));
     }
+
+    [Theory]
+    [InlineData("Alt+J", 0x0800004A, "ALT+j", 0x6AUL)]
+    [InlineData("Ctrl+Shift+Space", 0x06000020, "CTRL+SHIFT+space", 0x20UL)]
+    [InlineData("Ctrl+Alt+Space", 0x0C000020, "CTRL+ALT+space", 0x20UL)]
+    [InlineData("Ctrl+Shift+S", 0x06000053, "CTRL+SHIFT+s", 0x73UL)]
+    [InlineData("Alt+R", 0x08000052, "ALT+r", 0x72UL)]
+    [InlineData("Super+F1", 0x11000030, "LOGO+F1", 0xFFBEUL)]
+    public void HotkeyBinding_ConvertsToQtXdgAndX11(string spec, int expectedQt, string expectedXdg, ulong expectedX11)
+    {
+        Assert.True(HotkeyBinding.TryParse(spec, out var binding));
+        Assert.Equal(expectedQt, binding.ToQtKeyCode());
+        Assert.Equal(expectedXdg, binding.ToXdgTrigger());
+        Assert.Equal(expectedX11, binding.ToX11KeySym());
+    }
+
+    [Fact]
+    public void LinuxGlobalShortcutsService_BuildsAllConfiguredSpecs()
+    {
+        var cfg = new FrogConfig();
+        var specs = LinuxGlobalShortcutsService.BuildShortcutSpecs(cfg);
+
+        Assert.Equal(5, specs.Count);
+        Assert.Contains(specs, s => s.Id == LinuxGlobalShortcutsService.ActionHudPrimary);
+        Assert.Contains(specs, s => s.Id == LinuxGlobalShortcutsService.ActionHudSecondary);
+        Assert.Contains(specs, s => s.Id == LinuxGlobalShortcutsService.ActionPushToTalk);
+        Assert.Contains(specs, s => s.Id == LinuxGlobalShortcutsService.ActionCapture);
+        Assert.Contains(specs, s => s.Id == LinuxGlobalShortcutsService.ActionRadial);
+    }
 }

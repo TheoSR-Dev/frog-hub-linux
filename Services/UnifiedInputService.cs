@@ -7,7 +7,7 @@ using FrogHub.Models;
 
 namespace FrogHub.Services;
 
-public readonly record struct HotkeyBinding(bool Ctrl, bool Shift, bool Alt, int VirtualKey)
+public readonly record struct HotkeyBinding(bool Ctrl, bool Shift, bool Alt, int VirtualKey, bool Super = false)
 {
     public static bool TryParse(string? spec, out HotkeyBinding binding)
     {
@@ -20,6 +20,7 @@ public readonly record struct HotkeyBinding(bool Ctrl, bool Shift, bool Alt, int
         var ctrl = false;
         var shift = false;
         var alt = false;
+        var super = false;
         var vk = 0;
 
         foreach (var rawPart in spec.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -36,6 +37,11 @@ public readonly record struct HotkeyBinding(bool Ctrl, bool Shift, bool Alt, int
                     break;
                 case "ALT":
                     alt = true;
+                    break;
+                case "SUPER":
+                case "META":
+                case "WIN":
+                    super = true;
                     break;
                 case "SPACE":
                 case "ESPACE":
@@ -70,12 +76,85 @@ public readonly record struct HotkeyBinding(bool Ctrl, bool Shift, bool Alt, int
             return false;
         }
 
-        binding = new HotkeyBinding(ctrl, shift, alt, vk);
+        binding = new HotkeyBinding(ctrl, shift, alt, vk, super);
         return true;
     }
 
     public bool Matches(bool ctrlDown, bool shiftDown, bool altDown, int vkCode) =>
         vkCode == VirtualKey && Ctrl == ctrlDown && Shift == shiftDown && Alt == altDown;
+
+    /// <summary>
+    /// Converts this hotkey to a Qt 6 combined keycode used by KDE KGlobalAccel (e.g. Qt::ALT | Qt::Key_J).
+    /// </summary>
+    public int ToQtKeyCode()
+    {
+        var key = VirtualKey switch
+        {
+            0x20 => 0x20,          // Qt::Key_Space
+            0x09 => 0x01000001,    // Qt::Key_Tab
+            0x0D => 0x01000004,    // Qt::Key_Return
+            >= 0x30 and <= 0x39 => VirtualKey,
+            >= 0x41 and <= 0x5A => VirtualKey,
+            >= 0x70 and <= 0x87 => 0x01000030 + (VirtualKey - 0x70), // Qt::Key_F1..F24
+            _ => 0
+        };
+
+        if (key == 0)
+        {
+            return 0;
+        }
+
+        var mods = 0;
+        if (Shift) mods |= 0x02000000; // Qt::ShiftModifier
+        if (Ctrl) mods |= 0x04000000;  // Qt::ControlModifier
+        if (Alt) mods |= 0x08000000;   // Qt::AltModifier
+        if (Super) mods |= 0x10000000; // Qt::MetaModifier
+        return mods | key;
+    }
+
+    /// <summary>
+    /// Converts this hotkey to an XDG Shortcuts Specification trigger (e.g. "CTRL+SHIFT+space", "ALT+j").
+    /// </summary>
+    public string ToXdgTrigger()
+    {
+        var keyName = VirtualKey switch
+        {
+            0x20 => "space",
+            0x09 => "Tab",
+            0x0D => "Return",
+            >= 0x30 and <= 0x39 => ((char)VirtualKey).ToString(),
+            >= 0x41 and <= 0x5A => char.ToLowerInvariant((char)VirtualKey).ToString(),
+            >= 0x70 and <= 0x87 => $"F{VirtualKey - 0x70 + 1}",
+            _ => string.Empty
+        };
+
+        if (string.IsNullOrEmpty(keyName))
+        {
+            return string.Empty;
+        }
+
+        var parts = new System.Collections.Generic.List<string>(5);
+        if (Ctrl) parts.Add("CTRL");
+        if (Alt) parts.Add("ALT");
+        if (Shift) parts.Add("SHIFT");
+        if (Super) parts.Add("LOGO");
+        parts.Add(keyName);
+        return string.Join("+", parts);
+    }
+
+    /// <summary>
+    /// Converts this hotkey to an X11 KeySym value for XKeysymToKeycode / XGrabKey.
+    /// </summary>
+    public ulong ToX11KeySym() => VirtualKey switch
+    {
+        0x20 => 0x0020,                                // XK_space
+        0x09 => 0xFF09,                                // XK_Tab
+        0x0D => 0xFF0D,                                // XK_Return
+        >= 0x30 and <= 0x39 => (ulong)VirtualKey,      // XK_0..XK_9
+        >= 0x41 and <= 0x5A => (ulong)char.ToLowerInvariant((char)VirtualKey), // XK_a..XK_z
+        >= 0x70 and <= 0x87 => (ulong)(0xFFBE + (VirtualKey - 0x70)),          // XK_F1..XK_F24
+        _ => 0
+    };
 }
 
 /// <summary>
@@ -91,6 +170,7 @@ public sealed class UnifiedInputService : IDisposable
     private readonly DispatcherTimer? _holdTimer;
     private readonly NativeMethods.LowLevelHookProc? _mouseProc;
     private readonly NativeMethods.LowLevelHookProc? _keyboardProc;
+    private readonly LinuxGlobalShortcutsService? _linuxShortcuts;
 
     private IntPtr _mouseHook;
     private IntPtr _keyboardHook;
@@ -143,6 +223,7 @@ public sealed class UnifiedInputService : IDisposable
     // HUD events
     public event Action? TextHudTriggered;
     public event Action? CaptureTriggered;
+    public event Action? RadialHotkeyTriggered;
     public event Action? PushToTalkStarted;
     public event Action? PushToTalkStopped;
     public event Action<int, int>? TopEdgeDragTriggered;
@@ -155,6 +236,15 @@ public sealed class UnifiedInputService : IDisposable
             _keyboardProc = KeyboardHookCallback;
             _holdTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(220), DispatcherPriority.Normal, OnHoldTimerTick);
             _holdTimer.Stop();
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            _linuxShortcuts = new LinuxGlobalShortcutsService();
+            _linuxShortcuts.TextHudTriggered += () => TextHudTriggered?.Invoke();
+            _linuxShortcuts.CaptureTriggered += () => CaptureTriggered?.Invoke();
+            _linuxShortcuts.RadialHotkeyTriggered += () => RadialHotkeyTriggered?.Invoke();
+            _linuxShortcuts.PushToTalkStarted += () => PushToTalkStarted?.Invoke();
+            _linuxShortcuts.PushToTalkStopped += () => PushToTalkStopped?.Invoke();
         }
     }
 
@@ -171,13 +261,20 @@ public sealed class UnifiedInputService : IDisposable
         HotkeyBinding.TryParse(config.PushToTalkHotkey, out _pttHotkey);
         HotkeyBinding.TryParse(config.CaptureHotkey, out _captureHotkey);
         _topEdgeEnabled = config.AutoShowOnTopEdgeDrag;
+
+        _linuxShortcuts?.UpdateConfig(config);
     }
 
     public void Start()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            _linuxShortcuts?.Start();
+            return;
+        }
+
         if (!OperatingSystem.IsWindows())
         {
-            Logger.Info("Linux mode: global hooks delegated to desktop shortcuts + FROG CLI IPC.");
             return;
         }
 
@@ -617,6 +714,7 @@ public sealed class UnifiedInputService : IDisposable
 
         _disposed = true;
         _holdTimer?.Stop();
+        _linuxShortcuts?.Dispose();
 
         if (OperatingSystem.IsWindows())
         {

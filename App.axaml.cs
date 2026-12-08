@@ -134,7 +134,7 @@ public partial class App : Application
         {
             var status = OperatingSystem.IsWindows()
                 ? "F.R.O.G. en ligne · Tab = Command Center · Clic molette = Roue"
-                : "F.R.O.G. Linux en ligne · Tab = Command Center · Tray / CLI IPC";
+                : $"F.R.O.G. Linux · {_config.SecondaryTextHudHotkey} = HUD · {_config.RadialHotkey} = Roue · Tab = CMD";
             OpenHudExpanded(openCommandCenter: false, statusMessage: status);
         }
     }
@@ -247,7 +247,16 @@ public partial class App : Application
         _inputService.RadialLeftClicked += OnRadialLeftClicked;
         _inputService.RadialDismissRequested += CloseRadialMenu;
 
-        _inputService.TextHudTriggered += () => OpenHudExpanded(openCommandCenter: false);
+        _inputService.TextHudTriggered += () =>
+        {
+            if (_hud?.IsVisible == true) _hud.HideHud();
+            else OpenHudExpanded(openCommandCenter: false);
+        };
+        _inputService.RadialHotkeyTriggered += () =>
+        {
+            if (_radialWindow?.IsVisible == true) CloseRadialMenu();
+            else OpenRadialFromTray();
+        };
         _inputService.CaptureTriggered += OnCaptureTriggered;
         _inputService.PushToTalkStarted += OnPushToTalkStarted;
         _inputService.PushToTalkStopped += OnPushToTalkStopped;

@@ -93,6 +93,7 @@ public sealed class FrogConfig
     public string SecondaryTextHudHotkey { get; set; } = "Alt+J";
     public string PushToTalkHotkey { get; set; } = "Ctrl+Alt+Space";
     public string CaptureHotkey { get; set; } = "Ctrl+Shift+S";
+    public string RadialHotkey { get; set; } = "Alt+R";
     public bool AutoShowOnClipboard { get; set; } = true;
     public bool AutoShowOnTopEdgeDrag { get; set; } = true;
     public int AmbientToastSeconds { get; set; } = 4;

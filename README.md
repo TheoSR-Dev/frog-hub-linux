@@ -22,9 +22,20 @@ Hub desktop **multiplateforme Linux & Windows** (.NET 9 + **Avalonia UI** — vo
 
 ---
 
-## Raccourcis globaux sous Linux (Wayland / KDE / GNOME / Hyprland)
+## Raccourcis globaux sous Linux (KDE Wayland, GNOME/Hyprland, X11)
 
-Par sécurité, Wayland n'autorise pas les hooks globaux clavier/souris depuis une app utilisateur. F.R.O.G. expose un **IPC CLI instantané** via socket Unix que tu peux lier aux raccourcis natifs de ton environnement de bureau :
+Les raccourcis globaux sont enregistrés **automatiquement** au démarrage selon ton bureau :
+1. **KDE Plasma (Wayland & X11)** : via D-Bus `org.kde.kglobalaccel` (activation immédiate, visibles dans *Configuration du système → Raccourcis → F.R.O.G. Hub*, support appui/relâchement pour le Push-to-Talk).
+2. **GNOME / Hyprland / autres Wayland** : via `org.freedesktop.portal.GlobalShortcuts`.
+3. **X11 générique** : via `libX11` (`XGrabKey`).
+
+Raccourcis par défaut (modifiables dans `⚙ Réglages`) :
+- `Ctrl+Shift+Space` / `Alt+J` : ouvrir/masquer le HUD
+- `Alt+R` : ouvrir/fermer la Roue Radiale
+- `Ctrl+Shift+S` : capture d'écran Vision
+- `Ctrl+Alt+Space` : Push-to-Talk vocal (maintenir)
+
+En complément, F.R.O.G. expose un **IPC CLI instantané** via socket Unix :
 
 | Action | Commande à associer |
 |---|---|
