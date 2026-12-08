@@ -1,10 +1,14 @@
 using System;
+using System.IO;
+using System.Runtime.Versioning;
 using Microsoft.Win32;
 
 namespace FrogHub.Services;
 
 /// <summary>
-/// Manages HKCU Run registration for F.R.O.G. and cleans up legacy RadialTray/JarvisTray startup keys.
+/// Cross-platform startup manager:
+/// - Windows: HKCU Run registry key + cleanup of legacy RadialTray/JarvisTray entries.
+/// - Linux: XDG autostart desktop entry (~/.config/autostart/frog-hub.desktop).
 /// </summary>
 public static class StartupManager
 {
@@ -12,7 +16,52 @@ public static class StartupManager
     private const string AppName = "FROG";
     private static readonly string[] LegacyKeys = ["RadialTray", "JarvisTray"];
 
+    private static string LinuxAutostartDirectory =>
+        Path.Combine(
+            Environment.GetEnvironmentVariable("XDG_CONFIG_HOME")
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
+            "autostart");
+
+    public static string LinuxAutostartDesktopPath =>
+        Path.Combine(LinuxAutostartDirectory, "frog-hub.desktop");
+
     public static bool IsEnabled()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return IsEnabledWindows();
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return IsEnabledLinux();
+        }
+
+        return false;
+    }
+
+    public static void SetEnabled(bool enabled)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            SetEnabledWindows(enabled);
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            SetEnabledLinux(enabled);
+        }
+    }
+
+    public static void CleanupLegacyStartupEntries()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            CleanupLegacyWindows();
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool IsEnabledWindows()
     {
         try
         {
@@ -21,12 +70,13 @@ public static class StartupManager
         }
         catch (Exception ex)
         {
-            Logger.Error("StartupManager.IsEnabled failed", ex);
+            Logger.Error("StartupManager.IsEnabledWindows failed", ex);
             return false;
         }
     }
 
-    public static void SetEnabled(bool enabled)
+    [SupportedOSPlatform("windows")]
+    private static void SetEnabledWindows(bool enabled)
     {
         try
         {
@@ -52,11 +102,12 @@ public static class StartupManager
         }
         catch (Exception ex)
         {
-            Logger.Error("StartupManager.SetEnabled failed", ex);
+            Logger.Error("StartupManager.SetEnabledWindows failed", ex);
         }
     }
 
-    public static void CleanupLegacyStartupEntries()
+    [SupportedOSPlatform("windows")]
+    private static void CleanupLegacyWindows()
     {
         try
         {
@@ -73,7 +124,67 @@ public static class StartupManager
         }
         catch (Exception ex)
         {
-            Logger.Error("StartupManager.CleanupLegacyStartupEntries failed", ex);
+            Logger.Error("StartupManager.CleanupLegacyWindows failed", ex);
+        }
+    }
+
+    private static bool IsEnabledLinux()
+    {
+        try
+        {
+            var path = LinuxAutostartDesktopPath;
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            var content = File.ReadAllText(path);
+            return !content.Contains("Hidden=true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("StartupManager.IsEnabledLinux failed", ex);
+            return false;
+        }
+    }
+
+    private static void SetEnabledLinux(bool enabled)
+    {
+        try
+        {
+            var path = LinuxAutostartDesktopPath;
+            if (!enabled)
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+                return;
+            }
+
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(LinuxAutostartDirectory);
+            var desktopEntry =
+                $"""
+                [Desktop Entry]
+                Type=Application
+                Name=F.R.O.G. Hub
+                Comment=Unified holographic desktop command center, AI assistant & radial app launcher
+                Exec="{exe}" --startup
+                Terminal=false
+                Categories=Utility;
+                X-GNOME-Autostart-enabled=true
+                """;
+            File.WriteAllText(path, desktopEntry + Environment.NewLine);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("StartupManager.SetEnabledLinux failed", ex);
         }
     }
 }

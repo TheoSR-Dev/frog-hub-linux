@@ -152,6 +152,7 @@ public sealed class UniversalSearchService
                 foreach (var file in Directory.EnumerateFiles(vault, "*.md", SearchOption.AllDirectories))
                 {
                     if (file.Contains(@"\.obsidian\", StringComparison.OrdinalIgnoreCase) ||
+                        file.Contains("/.obsidian/", StringComparison.OrdinalIgnoreCase) ||
                         file.EndsWith(".excalidraw.md", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;

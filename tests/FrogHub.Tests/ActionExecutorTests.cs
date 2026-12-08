@@ -42,14 +42,31 @@ public class ActionExecutorTests : IDisposable
     [Fact]
     public async Task ExecutePowerShellAsync_RunsEncodedCommand()
     {
+        var command = OperatingSystem.IsWindows()
+            ? "Write-Output 'FROG_OK'"
+            : "echo 'FROG_OK'";
+
         var res = await ActionExecutor.ExecutePowerShellAsync(new ProposedAction
         {
             Type = "run_powershell",
-            Args = new() { ["command"] = "Write-Output 'FROG_OK'" }
+            Args = new() { ["command"] = command }
         });
 
         Assert.True(res.Success);
         Assert.Contains("FROG_OK", res.Message);
+    }
+
+    [Fact]
+    public async Task ExecuteShellAsync_RunsCrossPlatformCommand()
+    {
+        var res = await ActionExecutor.ExecuteShellAsync(new ProposedAction
+        {
+            Type = "run_shell",
+            Args = new() { ["command"] = "echo FROG_SHELL_OK" }
+        });
+
+        Assert.True(res.Success);
+        Assert.Contains("FROG_SHELL_OK", res.Message);
     }
 
     public void Dispose()

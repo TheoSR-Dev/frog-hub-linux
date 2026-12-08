@@ -1,30 +1,23 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using FrogHub.Models;
 using FrogHub.Services;
 using FrogHub.UI;
 
-using WpfApplication = System.Windows.Application;
-using WpfClipboard = System.Windows.Clipboard;
-using WpfMessageBox = System.Windows.MessageBox;
-
 namespace FrogHub;
 
-public partial class App : WpfApplication
+public partial class App : Application
 {
-    private const string SingleInstanceMutexName = @"Local\FrogHub_SingleInstance_Mutex";
-    private const string ShowHudEventName = @"Local\FrogHub_ShowHud_Event";
-
-    private Mutex? _instanceMutex;
-    private EventWaitHandle? _showHudEvent;
-    private RegisteredWaitHandle? _showHudWaitHandle;
-
+    private IClassicDesktopStyleApplicationLifetime? _desktop;
     private ConfigService _configService = null!;
     private FrogConfig _config = null!;
     private UnifiedInputService? _inputService;
@@ -49,26 +42,28 @@ public partial class App : WpfApplication
     private bool _lastQueryWasVoice;
     private CancellationTokenSource? _queryCts;
 
-    protected override void OnStartup(StartupEventArgs e)
+    public override void Initialize()
     {
-        base.OnStartup(e);
+        AvaloniaXamlLoader.Load(this);
+    }
 
-        _instanceMutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
-        if (!createdNew)
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            TrySignalExistingInstance();
-            Shutdown();
-            return;
+            _desktop = desktop;
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            desktop.Exit += (_, _) => DisposeAllServices();
+
+            InitializeFrogHub(desktop.Args ?? Program.StartupArgs);
         }
 
-        DispatcherUnhandledException += (_, args) =>
-        {
-            Logger.Error("Unhandled Dispatcher exception", args.Exception);
-            args.Handled = true;
-        };
-        SessionEnding += (_, _) => ShutdownApp();
+        base.OnFrameworkInitializationCompleted();
+    }
 
-        var launchedAtStartup = e.Args.Any(a => string.Equals(a, "--startup", StringComparison.OrdinalIgnoreCase));
+    private void InitializeFrogHub(string[] args)
+    {
+        var launchedAtStartup = args.Any(a => string.Equals(a, "--startup", StringComparison.OrdinalIgnoreCase));
 
         _configService = new ConfigService();
         _config = _configService.LoadOrCreate();
@@ -90,9 +85,10 @@ public partial class App : WpfApplication
         _tts = new TtsService();
         _searchService = new UniversalSearchService();
         _clipboardService = new ClipboardHistoryService(maxUnpinned: _config.MaxClipboardHistory);
-        _telemetryService = new SystemTelemetryService(Dispatcher);
+        _telemetryService = new SystemTelemetryService(useUiTimer: true);
 
         _radialWindow = new RadialWindow();
+        WireRadialDirectEvents();
         ApplyActiveWheel();
 
         _hud = new FrogHudWindow();
@@ -109,12 +105,12 @@ public partial class App : WpfApplication
         {
             if (_config.AutoShowOnClipboard)
             {
-                Dispatcher.BeginInvoke(() => _hud.ShowAmbientClipboardToast(entry, _config.AmbientToastSeconds));
+                Dispatcher.UIThread.Post(() => _hud.ShowAmbientClipboardToast(entry, _config.AmbientToastSeconds));
             }
         };
-        _clipboardService.HistoryChanged += () => Dispatcher.BeginInvoke(() => _hud?.RefreshClipboardVault());
+        _clipboardService.HistoryChanged += () => Dispatcher.UIThread.Post(() => _hud?.RefreshClipboardVault());
 
-        _inputService = new UnifiedInputService(Dispatcher)
+        _inputService = new UnifiedInputService
         {
             IsPointInsideRadialMenu = (x, y) => _radialWindow.IsPointInsideMenuBounds(x, y)
         };
@@ -125,31 +121,102 @@ public partial class App : WpfApplication
         _tray = new TrayManager(_config);
         WireTrayEvents();
 
-        RegisterIpcShowEvent();
+        if (Program.IpcService is { } ipc)
+        {
+            ipc.CommandReceived += OnIpcCommandReceived;
+            ipc.StartListening();
+        }
 
         _hud.AddActivity("SYS", "F.R.O.G. initialisé (Roue + Command Center prêts).");
-        Logger.Info("F.R.O.G. started cleanly.");
+        Logger.Info($"F.R.O.G. started cleanly on {Environment.OSVersion}.");
 
         if (!launchedAtStartup)
         {
-            OpenHudExpanded(openCommandCenter: false, statusMessage: "F.R.O.G. en ligne · Tab = Command Center · Clic molette = Roue");
+            var status = OperatingSystem.IsWindows()
+                ? "F.R.O.G. en ligne · Tab = Command Center · Clic molette = Roue"
+                : "F.R.O.G. Linux en ligne · Tab = Command Center · Tray / CLI IPC";
+            OpenHudExpanded(openCommandCenter: false, statusMessage: status);
         }
+    }
+
+    private void OnIpcCommandReceived(string command)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (command.StartsWith("workspace:", StringComparison.OrdinalIgnoreCase))
+            {
+                var target = command["workspace:".Length..].Trim();
+                var ws = WorkspaceService.FindWorkspace(_config, target);
+                if (ws is not null)
+                {
+                    OnActivateWorkspaceRequested(ws);
+                }
+                return;
+            }
+
+            switch (command.ToLowerInvariant())
+            {
+                case "toggle-hud":
+                    if (_hud?.IsVisible == true) _hud.HideHud();
+                    else OpenHudExpanded(openCommandCenter: false, statusMessage: "F.R.O.G. prêt");
+                    break;
+                case "show-hud":
+                    OpenHudExpanded(openCommandCenter: false, statusMessage: "F.R.O.G. prêt");
+                    break;
+                case "command-center":
+                    OpenHudExpanded(openCommandCenter: true);
+                    break;
+                case "radial":
+                    if (_radialWindow?.IsVisible == true) CloseRadialMenu();
+                    else OpenRadialFromTray();
+                    break;
+                case "capture":
+                    OnCaptureTriggered();
+                    break;
+                case "ptt-toggle":
+                    if (_audioCapture?.IsRecording == true) OnPushToTalkStopped();
+                    else OnPushToTalkStarted();
+                    break;
+                case "ptt-start":
+                    OnPushToTalkStarted();
+                    break;
+                case "ptt-stop":
+                    OnPushToTalkStopped();
+                    break;
+                case "settings":
+                    OpenSettingsDialog();
+                    break;
+            }
+        });
+    }
+
+    private void WireRadialDirectEvents()
+    {
+        if (_radialWindow is null) return;
+
+        _radialWindow.DirectItemClicked += item =>
+        {
+            CloseRadialMenu();
+            _ = AppLauncher.LaunchOrFocus(item);
+            _hud?.AddActivity("ROUE", $"Lancé : {item.Name}");
+        };
+        _radialWindow.DirectCenterHubClicked += () =>
+        {
+            CloseRadialMenu();
+            OpenHudExpanded(openCommandCenter: false);
+        };
+        _radialWindow.DirectWheelCycleRequested += CycleWheel;
+        _radialWindow.DirectDismissRequested += CloseRadialMenu;
     }
 
     private void WireHudEvents()
     {
         if (_hud is null) return;
 
-        _hud.IsVisibleChanged += (_, _) =>
+        _hud.VisibilityStateChanged += visible =>
         {
-            if (_hud.IsVisible)
-            {
-                _telemetryService?.Start();
-            }
-            else
-            {
-                _telemetryService?.Stop();
-            }
+            if (visible) _telemetryService?.Start();
+            else _telemetryService?.Stop();
         };
 
         _hud.QuerySubmitted += async (prompt, attachments) =>
@@ -223,9 +290,17 @@ public partial class App : WpfApplication
     private void OpenRadialFromTray()
     {
         if (_inputService is null || _radialWindow is null || _config.Wheels.Count == 0) return;
-        if (!NativeMethods.GetCursorPos(out var pt)) return;
         var sid = _inputService.ForceOpenRadialFromUi();
-        OnRadialOpenRequested(pt.x, pt.y, sid);
+        _activeRadialSessionId = sid;
+        ApplyActiveWheel();
+
+        if (OperatingSystem.IsWindows() && NativeMethods.GetCursorPos(out var pt))
+        {
+            _radialWindow.ShowAt(pt.x, pt.y);
+            return;
+        }
+
+        _radialWindow.ShowCenteredOnPrimaryScreen();
     }
 
     private void CycleWheel(int step)
@@ -233,14 +308,19 @@ public partial class App : WpfApplication
         if (_config.Wheels.Count <= 1 || _radialWindow is null) return;
         _currentWheelIndex = ((_currentWheelIndex + step) % _config.Wheels.Count + _config.Wheels.Count) % _config.Wheels.Count;
         var wheel = _config.Wheels[_currentWheelIndex];
-        NativeMethods.GetCursorPos(out var cur);
-        _radialWindow.SwitchWheel(wheel.Name, _currentWheelIndex, _config.Wheels.Count, wheel.Items, cur.x, cur.y);
+        int cx = 0, cy = 0;
+        if (OperatingSystem.IsWindows() && NativeMethods.GetCursorPos(out var cur))
+        {
+            cx = cur.x;
+            cy = cur.y;
+        }
+        _radialWindow.SwitchWheel(wheel.Name, _currentWheelIndex, _config.Wheels.Count, wheel.Items, cx, cy);
     }
 
     private void OnRadialMiddleReleased()
     {
         if (_config.RadialTriggerMode != TriggerMode.Hold || _radialWindow is null) return;
-        if (NativeMethods.GetCursorPos(out var cur) && _radialWindow.IsPointInsideCenterHub(cur.x, cur.y))
+        if (OperatingSystem.IsWindows() && NativeMethods.GetCursorPos(out var cur) && _radialWindow.IsPointInsideCenterHub(cur.x, cur.y))
         {
             CloseRadialMenu();
             OpenHudExpanded(openCommandCenter: false);
@@ -307,7 +387,7 @@ public partial class App : WpfApplication
     {
         if (_hud is null || !_hud.IsVisible || _lmClient is null) return;
         var (online, model) = await _lmClient.CheckAvailabilityAsync(_config);
-        _ = Dispatcher.BeginInvoke(() => _hud?.UpdateTelemetry(snap, online, model));
+        Dispatcher.UIThread.Post(() => _hud?.UpdateTelemetry(snap, online, model));
     }
 
     private async Task ProcessQueryAsync(string prompt, IReadOnlyList<AttachmentItem> attachments)
@@ -449,7 +529,7 @@ public partial class App : WpfApplication
         }
     }
 
-    private void OnCaptureTriggered()
+    private async void OnCaptureTriggered()
     {
         if (_hud is null || _isCaptureOverlayOpen) return;
         _isCaptureOverlayOpen = true;
@@ -458,20 +538,39 @@ public partial class App : WpfApplication
 
         try
         {
-            var overlay = new CaptureOverlayWindow();
-            var ok = overlay.ShowDialog() == true;
-            if (ok && overlay.CapturedPixelRect is { } rect)
+            AttachmentItem? captured = null;
+
+            if (ScreenCaptureService.UsesNativeInteractiveRegionPicker)
             {
-                var captured = ScreenCaptureService.CaptureRegion(rect);
-                if (captured is not null)
+                await Task.Delay(120);
+                captured = await ScreenCaptureService.CaptureInteractiveLinuxAsync();
+            }
+            else
+            {
+                var overlay = new CaptureOverlayWindow();
+                var tcs = new TaskCompletionSource<bool>();
+                overlay.Closed += (_, _) => tcs.TrySetResult(overlay.CapturedPixelRect.HasValue);
+                overlay.Show();
+                var ok = await tcs.Task;
+                if (ok && overlay.CapturedPixelRect is { } rect)
                 {
-                    _hud.AddAttachment(captured);
-                    _hud.AddActivity("VISION", captured.DisplayName);
-                    _hud.ShowExpanded(activateFocus: true, statusMessage: "Capture jointe — pose ta question");
-                    return;
+                    captured = ScreenCaptureService.CaptureRegion(rect);
                 }
             }
 
+            if (captured is not null)
+            {
+                _hud.AddAttachment(captured);
+                _hud.AddActivity("VISION", captured.DisplayName);
+                _hud.ShowExpanded(activateFocus: true, statusMessage: "Capture jointe — pose ta question");
+                return;
+            }
+
+            if (wasVisible) _hud.ShowExpanded(activateFocus: true);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("OnCaptureTriggered failed", ex);
             if (wasVisible) _hud.ShowExpanded(activateFocus: true);
         }
         finally
@@ -511,7 +610,7 @@ public partial class App : WpfApplication
             if (!WhisperSttService.IsModelAvailable(_config))
             {
                 _hud.SetVisualState(HudVisualState.Thinking, "Téléchargement Whisper local...");
-                var progress = new Progress<string>(msg => _hud.SetVisualState(HudVisualState.Thinking, msg));
+                var progress = new Progress<string>(msg => Dispatcher.UIThread.Post(() => _hud.SetVisualState(HudVisualState.Thinking, msg)));
                 var ready = await _whisperStt.EnsureModelDownloadedAsync(_config, progress);
                 if (!ready)
                 {
@@ -538,13 +637,18 @@ public partial class App : WpfApplication
         }
     }
 
-    private void OpenSettingsDialog()
+    private async void OpenSettingsDialog()
     {
         _hud?.SetSuppressDeactivateHide(true);
         try
         {
             var dlg = new SettingsWindow(_config);
-            if (dlg.ShowDialog() == true && dlg.SavedConfig is { } updated)
+            var tcs = new TaskCompletionSource<bool>();
+            dlg.Closed += (_, _) => tcs.TrySetResult(dlg.SavedConfig is not null);
+            dlg.Show();
+
+            var saved = await tcs.Task;
+            if (saved && dlg.SavedConfig is { } updated)
             {
                 _config = updated;
                 _configService.Save(_config);
@@ -560,6 +664,10 @@ public partial class App : WpfApplication
                 _hud?.AddActivity("CONFIG", "Réglages F.R.O.G. mis à jour.");
             }
         }
+        catch (Exception ex)
+        {
+            Logger.Error("OpenSettingsDialog failed", ex);
+        }
         finally
         {
             _hud?.SetSuppressDeactivateHide(false);
@@ -572,7 +680,7 @@ public partial class App : WpfApplication
 
     private void OnTimerElapsed(TimerEntry entry)
     {
-        Dispatcher.BeginInvoke(() =>
+        Dispatcher.UIThread.Post(() =>
         {
             _tray?.ShowBalloon("F.R.O.G. · Minuteur terminé", entry.Label);
             _hud?.AddActivity("TIMER", $"Terminé : {entry.Label}");
@@ -582,95 +690,55 @@ public partial class App : WpfApplication
 
     private void CopyToClipboard(string text)
     {
-        void DoSet()
-        {
-            _clipboardService?.SuppressNext(text);
-            WpfClipboard.SetText(text);
-        }
-
-        if (Dispatcher.CheckAccess()) DoSet();
-        else Dispatcher.Invoke(DoSet);
-    }
-
-    private void RegisterIpcShowEvent()
-    {
-        try
-        {
-            _showHudEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowHudEventName);
-            _showHudWaitHandle = ThreadPool.RegisterWaitForSingleObject(
-                _showHudEvent,
-                (_, timedOut) =>
-                {
-                    if (!timedOut)
-                    {
-                        Dispatcher.BeginInvoke(() => OpenHudExpanded(openCommandCenter: false, statusMessage: "F.R.O.G. prêt"));
-                    }
-                },
-                null,
-                Timeout.Infinite,
-                executeOnlyOnce: false);
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("Failed to register F.R.O.G. IPC event", ex);
-        }
-    }
-
-    private static void TrySignalExistingInstance()
-    {
-        try
-        {
-            using var ev = EventWaitHandle.OpenExisting(ShowHudEventName);
-            ev.Set();
-        }
-        catch
-        {
-            // Ignore.
-        }
+        _clipboardService?.SetSystemClipboardText(text);
     }
 
     private static void OpenFileWithShell(string path)
     {
-        try
+        if (File.Exists(path))
         {
-            if (File.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            }
-            else
-            {
-                WpfMessageBox.Show($"Fichier introuvable : {path}", "F.R.O.G.");
-            }
+            PlatformProcess.OpenWithShell(path);
         }
-        catch (Exception ex)
+        else
         {
-            Logger.Error($"Failed to open '{path}'", ex);
+            Logger.Error($"File not found: '{path}'");
         }
     }
 
     private void ShutdownApp()
     {
+        DisposeAllServices();
+        _desktop?.Shutdown();
+    }
+
+    private void DisposeAllServices()
+    {
         _queryCts?.Cancel();
         _queryCts?.Dispose();
-        _showHudWaitHandle?.Unregister(null);
-        _showHudEvent?.Dispose();
+        _queryCts = null;
 
         _inputService?.Dispose();
+        _inputService = null;
         _telemetryService?.Dispose();
+        _telemetryService = null;
         _clipboardService?.Dispose();
+        _clipboardService = null;
         _timerService?.Dispose();
+        _timerService = null;
         _audioCapture?.Dispose();
+        _audioCapture = null;
         _whisperStt?.Dispose();
+        _whisperStt = null;
         _tts?.Dispose();
+        _tts = null;
         _lmClient?.Dispose();
+        _lmClient = null;
         _tray?.Dispose();
+        _tray = null;
 
+        _radialWindow?.PrepareForExit();
         _radialWindow?.Close();
         _hud?.PrepareForExit();
         _hud?.Close();
-
-        _instanceMutex?.ReleaseMutex();
-        _instanceMutex?.Dispose();
-        Shutdown();
     }
 }

@@ -1,18 +1,20 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Windows.Forms;
+using Avalonia.Controls;
 using FrogHub.Models;
 using FrogHub.Services;
 
 namespace FrogHub.UI;
 
+/// <summary>
+/// Cross-platform system tray icon & context menu using Avalonia TrayIcon + NativeMenu
+/// (StatusNotifierItem on Linux KDE/GNOME, Shell_NotifyIcon on Windows) + desktop notifications.
+/// </summary>
 public sealed class TrayManager : IDisposable
 {
-    private readonly NotifyIcon _notifyIcon;
-    private readonly Icon _trayIcon;
-    private readonly ToolStripMenuItem _startupItem;
-    private readonly ToolStripMenuItem _modesMenu;
+    private readonly TrayIcon _trayIcon;
+    private readonly NativeMenuItem _startupItem;
+    private readonly NativeMenu _modesSubMenu;
     private bool _disposed;
 
     public event Action? OpenHudRequested;
@@ -29,69 +31,97 @@ public sealed class TrayManager : IDisposable
 
     public TrayManager(FrogConfig config)
     {
-        _trayIcon = FrogIconFactory.CreateTrayIcon(32);
+        var menu = new NativeMenu();
 
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Ouvrir HUD F.R.O.G. (Alt+J / Ctrl+Shift+Space)", null, (_, _) => OpenHudRequested?.Invoke());
-        menu.Items.Add("Command Center (Tab)", null, (_, _) => OpenCommandCenterRequested?.Invoke());
-        menu.Items.Add("Ouvrir Roue Radiale", null, (_, _) => OpenRadialRequested?.Invoke());
-        menu.Items.Add("Capturer une zone (Ctrl+Shift+S)", null, (_, _) => CaptureRequested?.Invoke());
-        menu.Items.Add(new ToolStripSeparator());
+        var openHud = new NativeMenuItem("Ouvrir HUD F.R.O.G. (Alt+J / Ctrl+Shift+Space)");
+        openHud.Click += (_, _) => OpenHudRequested?.Invoke();
+        menu.Add(openHud);
 
-        _modesMenu = new ToolStripMenuItem("Modes / Workspaces");
+        var openCmd = new NativeMenuItem("Command Center (Tab)");
+        openCmd.Click += (_, _) => OpenCommandCenterRequested?.Invoke();
+        menu.Add(openCmd);
+
+        var openRadial = new NativeMenuItem("Ouvrir Roue Radiale");
+        openRadial.Click += (_, _) => OpenRadialRequested?.Invoke();
+        menu.Add(openRadial);
+
+        var capture = new NativeMenuItem("Capturer une zone (Ctrl+Shift+S)");
+        capture.Click += (_, _) => CaptureRequested?.Invoke();
+        menu.Add(capture);
+
+        menu.Add(new NativeMenuItemSeparator());
+
+        _modesSubMenu = new NativeMenu();
         RebuildWorkspaces(config.Workspaces);
-        menu.Items.Add(_modesMenu);
-        menu.Items.Add("Démarrer LM Studio (:1234)", null, (_, _) => StartLmStudioRequested?.Invoke());
-        menu.Items.Add(new ToolStripSeparator());
+        var modesItem = new NativeMenuItem("Modes / Workspaces") { Menu = _modesSubMenu };
+        menu.Add(modesItem);
 
-        menu.Items.Add("Réglages F.R.O.G. (UI)", null, (_, _) => OpenSettingsRequested?.Invoke());
-        _startupItem = new ToolStripMenuItem("Lancer au démarrage de Windows")
-        {
-            Checked = config.StartWithWindows,
-            CheckOnClick = true
-        };
-        _startupItem.CheckedChanged += (_, _) => ToggleStartupRequested?.Invoke(_startupItem.Checked);
-        menu.Items.Add(_startupItem);
-        menu.Items.Add("Ouvrir config.json", null, (_, _) => OpenConfigRequested?.Invoke());
-        menu.Items.Add("Ouvrir frog.log", null, (_, _) => OpenLogRequested?.Invoke());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Quitter F.R.O.G.", null, (_, _) => ExitRequested?.Invoke());
+        var lmStudio = new NativeMenuItem("Démarrer LM Studio (:1234)");
+        lmStudio.Click += (_, _) => StartLmStudioRequested?.Invoke();
+        menu.Add(lmStudio);
 
-        _notifyIcon = new NotifyIcon
+        menu.Add(new NativeMenuItemSeparator());
+
+        var settings = new NativeMenuItem("Réglages F.R.O.G. (UI)");
+        settings.Click += (_, _) => OpenSettingsRequested?.Invoke();
+        menu.Add(settings);
+
+        var startupLabel = OperatingSystem.IsWindows()
+            ? "Lancer au démarrage de Windows"
+            : "Lancer au démarrage de la session";
+        _startupItem = new NativeMenuItem(startupLabel)
         {
-            Icon = _trayIcon,
-            Text = "F.R.O.G. — Hub & Assistant (Clic: HUD | Clic molette: Roue)",
-            ContextMenuStrip = menu,
-            Visible = true
+            ToggleType = NativeMenuItemToggleType.CheckBox,
+            IsChecked = config.StartWithWindows
         };
-        _notifyIcon.MouseClick += (_, e) =>
+        _startupItem.Click += (_, _) =>
         {
-            if (e.Button == MouseButtons.Left)
-            {
-                OpenHudRequested?.Invoke();
-            }
-            else if (e.Button == MouseButtons.Middle)
-            {
-                OpenRadialRequested?.Invoke();
-            }
+            _startupItem.IsChecked = !_startupItem.IsChecked;
+            ToggleStartupRequested?.Invoke(_startupItem.IsChecked);
         };
+        menu.Add(_startupItem);
+
+        var openConfig = new NativeMenuItem("Ouvrir config.json");
+        openConfig.Click += (_, _) => OpenConfigRequested?.Invoke();
+        menu.Add(openConfig);
+
+        var openLog = new NativeMenuItem("Ouvrir frog.log");
+        openLog.Click += (_, _) => OpenLogRequested?.Invoke();
+        menu.Add(openLog);
+
+        menu.Add(new NativeMenuItemSeparator());
+
+        var exit = new NativeMenuItem("Quitter F.R.O.G.");
+        exit.Click += (_, _) => ExitRequested?.Invoke();
+        menu.Add(exit);
+
+        _trayIcon = new TrayIcon
+        {
+            Icon = FrogIconFactory.CreateTrayWindowIcon(64),
+            ToolTipText = "F.R.O.G. — Hub & Assistant",
+            Menu = menu,
+            IsVisible = true
+        };
+        _trayIcon.Clicked += (_, _) => OpenHudRequested?.Invoke();
     }
 
     public void RebuildWorkspaces(IReadOnlyList<WorkspaceMode> workspaces)
     {
-        _modesMenu.DropDownItems.Clear();
+        _modesSubMenu.Items.Clear();
         foreach (var ws in workspaces)
         {
             var captured = ws;
-            _modesMenu.DropDownItems.Add($"{ws.Name} — {ws.Subtitle}", null, (_, _) => ActivateWorkspaceRequested?.Invoke(captured));
+            var item = new NativeMenuItem($"{ws.Name} — {ws.Subtitle}");
+            item.Click += (_, _) => ActivateWorkspaceRequested?.Invoke(captured);
+            _modesSubMenu.Add(item);
         }
     }
 
     public void SetStartupChecked(bool isChecked)
     {
-        if (_startupItem.Checked != isChecked)
+        if (_startupItem.IsChecked != isChecked)
         {
-            _startupItem.Checked = isChecked;
+            _startupItem.IsChecked = isChecked;
         }
     }
 
@@ -104,10 +134,14 @@ public sealed class TrayManager : IDisposable
 
         try
         {
-            _notifyIcon.BalloonTipTitle = title;
-            _notifyIcon.BalloonTipText = text;
-            _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
-            _notifyIcon.ShowBalloonTip(4000);
+            if (OperatingSystem.IsLinux())
+            {
+                var notifySend = PlatformProcess.FindExecutable("notify-send");
+                if (!string.IsNullOrWhiteSpace(notifySend))
+                {
+                    _ = PlatformProcess.RunCommandAsync(notifySend, ["-a", "F.R.O.G.", title, text], timeoutMs: 3000);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -123,8 +157,7 @@ public sealed class TrayManager : IDisposable
         }
 
         _disposed = true;
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
+        _trayIcon.IsVisible = false;
         _trayIcon.Dispose();
     }
 }

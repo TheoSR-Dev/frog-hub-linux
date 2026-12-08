@@ -59,14 +59,26 @@ public class OfflineIntentMatcherTests
     [InlineData("annoter mes schamas dans obsidian")]
     public void TryMatch_ObsidianSchemaEdit_EscalatesToAntigravity(string prompt)
     {
-        var cfg = new FrogConfig { ObsidianVaultPath = @"C:\Users\MaelAdmin\Documents\Mes fichiers" };
+        var tempVault = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"frog_vault_{System.Guid.NewGuid():N}");
+        System.IO.Directory.CreateDirectory(tempVault);
+        try
+        {
+            var cfg = new FrogConfig { ObsidianVaultPath = tempVault };
 
-        var resp = OfflineIntentMatcher.TryMatch(cfg, prompt, []);
+            var resp = OfflineIntentMatcher.TryMatch(cfg, prompt, []);
 
-        Assert.NotNull(resp);
-        Assert.True(resp.EscalateToAntigravity);
-        Assert.Empty(resp.Actions);
-        Assert.Contains(cfg.ObsidianVaultPath, resp.AntigravityPrompt);
+            Assert.NotNull(resp);
+            Assert.True(resp.EscalateToAntigravity);
+            Assert.Empty(resp.Actions);
+            Assert.Contains(cfg.ObsidianVaultPath, resp.AntigravityPrompt);
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(tempVault))
+            {
+                System.IO.Directory.Delete(tempVault, recursive: true);
+            }
+        }
     }
 
     [Fact]

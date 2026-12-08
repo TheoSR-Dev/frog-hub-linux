@@ -28,6 +28,7 @@ public static class AutonomyPolicy
     private static readonly HashSet<string> ConfirmationRequiredTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "run_powershell",
+        "run_shell",
         "file_rename",
         "file_move",
         "file_sort",

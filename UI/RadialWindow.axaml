@@ -1,21 +1,22 @@
-<Window x:Class="FrogHub.UI.RadialWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FrogHub.UI.RadialWindow"
         Width="360"
         Height="360"
-        WindowStyle="None"
-        AllowsTransparency="True"
+        SystemDecorations="None"
+        TransparencyLevelHint="Transparent"
         Background="Transparent"
         Topmost="True"
         ShowInTaskbar="False"
-        ResizeMode="NoResize"
-        ShowActivated="False">
+        CanResize="False"
+        ShowActivated="True">
     <Grid x:Name="RootGrid"
           Width="360"
           Height="360"
-          RenderTransformOrigin="0.5,0.5">
+          RenderTransformOrigin="0.5,0.5"
+          Background="Transparent">
         <Grid.RenderTransform>
-            <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1" />
+            <ScaleTransform ScaleX="1" ScaleY="1" />
         </Grid.RenderTransform>
 
         <!-- Holographic outer ring backdrop -->
@@ -25,14 +26,8 @@
                  VerticalAlignment="Center"
                  Fill="#DE06100D"
                  Stroke="#5510B981"
-                 StrokeThickness="1.2">
-            <Ellipse.Effect>
-                <DropShadowEffect BlurRadius="24"
-                                  ShadowDepth="2"
-                                  Opacity="0.72"
-                                  Color="#000000" />
-            </Ellipse.Effect>
-        </Ellipse>
+                 StrokeThickness="1.2"
+                 IsHitTestVisible="False" />
 
         <!-- Subtle inner orbital hairline -->
         <Ellipse Width="298"
@@ -40,7 +35,7 @@
                  HorizontalAlignment="Center"
                  VerticalAlignment="Center"
                  Stroke="#2234D399"
-                 StrokeDashArray="3 3"
+                 StrokeDashArray="3,3"
                  StrokeThickness="1"
                  IsHitTestVisible="False" />
 
@@ -70,7 +65,7 @@
                 <TextBlock x:Name="CenterPrimaryText"
                            Text="F.R.O.G."
                            Foreground="#E2FBF2"
-                           FontFamily="Consolas"
+                           FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
                            FontSize="12"
                            FontWeight="Bold"
                            TextAlignment="Center"
@@ -79,7 +74,7 @@
                 <TextBlock x:Name="CenterSecondaryText"
                            Text="HUD"
                            Foreground="#8834D399"
-                           FontFamily="Consolas"
+                           FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
                            FontSize="9.5"
                            TextAlignment="Center"
                            Margin="0,1,0,0" />

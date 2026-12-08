@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Threading;
+using Avalonia.Threading;
 using FrogHub.Models;
 
 namespace FrogHub.Services;
@@ -79,18 +79,18 @@ public readonly record struct HotkeyBinding(bool Ctrl, bool Shift, bool Alt, int
 }
 
 /// <summary>
-/// Single unified low-level mouse + keyboard hook managing RadialTray wheel input,
-/// F.R.O.G. hotkeys (Text HUD, PTT, Capture), and top-edge drag reveal without hook conflicts.
+/// Unified input service:
+/// - Windows: low-level mouse + keyboard hooks for radial wheel, global hotkeys, and top-edge drag.
+/// - Linux: managed via Tray, window pointer events, and CLI IPC (for Wayland/KDE global shortcuts).
 /// </summary>
 public sealed class UnifiedInputService : IDisposable
 {
     private static readonly IntPtr ReplayedTag = new(0x46524F47); // "FROG"
     private const double DragOpenThresholdPx = 14.0;
 
-    private readonly Dispatcher _dispatcher;
-    private readonly DispatcherTimer _holdTimer;
-    private readonly NativeMethods.LowLevelHookProc _mouseProc;
-    private readonly NativeMethods.LowLevelHookProc _keyboardProc;
+    private readonly DispatcherTimer? _holdTimer;
+    private readonly NativeMethods.LowLevelHookProc? _mouseProc;
+    private readonly NativeMethods.LowLevelHookProc? _keyboardProc;
 
     private IntPtr _mouseHook;
     private IntPtr _keyboardHook;
@@ -147,14 +147,15 @@ public sealed class UnifiedInputService : IDisposable
     public event Action? PushToTalkStopped;
     public event Action<int, int>? TopEdgeDragTriggered;
 
-    public UnifiedInputService(Dispatcher dispatcher)
+    public UnifiedInputService()
     {
-        _dispatcher = dispatcher;
-        _mouseProc = MouseHookCallback;
-        _keyboardProc = KeyboardHookCallback;
-
-        _holdTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher);
-        _holdTimer.Tick += OnHoldTimerTick;
+        if (OperatingSystem.IsWindows())
+        {
+            _mouseProc = MouseHookCallback;
+            _keyboardProc = KeyboardHookCallback;
+            _holdTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(220), DispatcherPriority.Normal, OnHoldTimerTick);
+            _holdTimer.Stop();
+        }
     }
 
     public void UpdateConfig(FrogConfig config)
@@ -174,17 +175,23 @@ public sealed class UnifiedInputService : IDisposable
 
     public void Start()
     {
-        if (_mouseHook == IntPtr.Zero)
+        if (!OperatingSystem.IsWindows())
+        {
+            Logger.Info("Linux mode: global hooks delegated to desktop shortcuts + FROG CLI IPC.");
+            return;
+        }
+
+        if (_mouseHook == IntPtr.Zero && _mouseProc is not null)
         {
             _mouseHook = InstallHook(NativeMethods.WH_MOUSE_LL, _mouseProc);
         }
 
-        if (_keyboardHook == IntPtr.Zero)
+        if (_keyboardHook == IntPtr.Zero && _keyboardProc is not null)
         {
             _keyboardHook = InstallHook(NativeMethods.WH_KEYBOARD_LL, _keyboardProc);
         }
 
-        Logger.Info($"Unified hooks installed (mouse={_mouseHook != IntPtr.Zero}, kbd={_keyboardHook != IntPtr.Zero})");
+        Logger.Info($"Unified Windows hooks installed (mouse={_mouseHook != IntPtr.Zero}, kbd={_keyboardHook != IntPtr.Zero})");
     }
 
     public int ForceOpenRadialFromUi()
@@ -212,7 +219,7 @@ public sealed class UnifiedInputService : IDisposable
 
     private void OnHoldTimerTick(object? sender, EventArgs e)
     {
-        _holdTimer.Stop();
+        _holdTimer?.Stop();
         if (!_holdPending)
         {
             return;
@@ -251,7 +258,7 @@ public sealed class UnifiedInputService : IDisposable
                                 _holdPending = false;
                                 _openedOnThisPress = false;
                                 _swallowNextMiddleUp = true;
-                                _dispatcher.BeginInvoke(() => RadialCycleWheelRequested?.Invoke(1));
+                                Dispatcher.UIThread.Post(() => RadialCycleWheelRequested?.Invoke(1));
                                 return new IntPtr(1);
                             }
 
@@ -260,7 +267,7 @@ public sealed class UnifiedInputService : IDisposable
                             _holdPending = false;
                             _openedOnThisPress = false;
                             _swallowNextMiddleUp = true;
-                            _dispatcher.BeginInvoke(() => RadialDismissRequested?.Invoke());
+                            Dispatcher.UIThread.Post(() => RadialDismissRequested?.Invoke());
                             return new IntPtr(1);
                         }
 
@@ -278,7 +285,7 @@ public sealed class UnifiedInputService : IDisposable
                             _swallowNextMiddleUp = true;
                             var px = info.pt.x;
                             var py = info.pt.y;
-                            _dispatcher.BeginInvoke(() => RadialOpenRequested?.Invoke(px, py, sid));
+                            Dispatcher.UIThread.Post(() => RadialOpenRequested?.Invoke(px, py, sid));
                             return new IntPtr(1);
                         }
 
@@ -287,9 +294,9 @@ public sealed class UnifiedInputService : IDisposable
                         _holdPressY = info.pt.y;
                         _openedOnThisPress = false;
                         _swallowNextMiddleUp = true;
-                        _dispatcher.BeginInvoke(() =>
+                        Dispatcher.UIThread.Post(() =>
                         {
-                            if (_holdPending)
+                            if (_holdPending && _holdTimer is not null)
                             {
                                 _holdTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(80, RadialHoldDelayMs));
                                 _holdTimer.Start();
@@ -302,9 +309,9 @@ public sealed class UnifiedInputService : IDisposable
                         {
                             _holdPending = false;
                             _swallowNextMiddleUp = false;
-                            _dispatcher.BeginInvoke(() =>
+                            Dispatcher.UIThread.Post(() =>
                             {
-                                _holdTimer.Stop();
+                                _holdTimer?.Stop();
                                 ReplayMiddleClick();
                             });
                             return new IntPtr(1);
@@ -317,7 +324,7 @@ public sealed class UnifiedInputService : IDisposable
                             _swallowNextMiddleUp = false;
                             if (wasOpened)
                             {
-                                _dispatcher.BeginInvoke(() => RadialMiddleReleased?.Invoke());
+                                Dispatcher.UIThread.Post(() => RadialMiddleReleased?.Invoke());
                             }
                             return new IntPtr(1);
                         }
@@ -330,7 +337,7 @@ public sealed class UnifiedInputService : IDisposable
                             if (delta != 0)
                             {
                                 var step = delta > 0 ? -1 : 1;
-                                _dispatcher.BeginInvoke(() => RadialCycleWheelRequested?.Invoke(step));
+                                Dispatcher.UIThread.Post(() => RadialCycleWheelRequested?.Invoke(step));
                                 return new IntPtr(1);
                             }
                         }
@@ -343,7 +350,7 @@ public sealed class UnifiedInputService : IDisposable
                             {
                                 _holdPending = false;
                                 _swallowNextMiddleUp = false;
-                                _dispatcher.BeginInvoke(() => _holdTimer.Stop());
+                                Dispatcher.UIThread.Post(() => _holdTimer?.Stop());
                                 break;
                             }
 
@@ -359,9 +366,9 @@ public sealed class UnifiedInputService : IDisposable
                                 var oy = _holdPressY;
                                 var mx = info.pt.x;
                                 var my = info.pt.y;
-                                _dispatcher.BeginInvoke(() =>
+                                Dispatcher.UIThread.Post(() =>
                                 {
-                                    _holdTimer.Stop();
+                                    _holdTimer?.Stop();
                                     RadialOpenRequested?.Invoke(ox, oy, sid);
                                     RadialPointerMoved?.Invoke(mx, my);
                                 });
@@ -390,7 +397,7 @@ public sealed class UnifiedInputService : IDisposable
                                 _lastTopEdgeTriggerUtc = DateTime.UtcNow;
                                 var x = info.pt.x;
                                 var y = info.pt.y;
-                                _dispatcher.BeginInvoke(() => TopEdgeDragTriggered?.Invoke(x, y));
+                                Dispatcher.UIThread.Post(() => TopEdgeDragTriggered?.Invoke(x, y));
                             }
                         }
                         break;
@@ -405,11 +412,11 @@ public sealed class UnifiedInputService : IDisposable
                             var inside = IsPointInsideRadialMenu?.Invoke(lx, ly) ?? false;
                             if (inside)
                             {
-                                _dispatcher.BeginInvoke(() => RadialLeftClicked?.Invoke(lx, ly));
+                                Dispatcher.UIThread.Post(() => RadialLeftClicked?.Invoke(lx, ly));
                                 return new IntPtr(1);
                             }
 
-                            _dispatcher.BeginInvoke(() => RadialDismissRequested?.Invoke());
+                            Dispatcher.UIThread.Post(() => RadialDismissRequested?.Invoke());
                         }
                         else if (_topEdgeEnabled)
                         {
@@ -430,7 +437,7 @@ public sealed class UnifiedInputService : IDisposable
                             _isRadialOpen = false;
                             Interlocked.Increment(ref _radialSessionId);
                             var inside = IsPointInsideRadialMenu?.Invoke(info.pt.x, info.pt.y) ?? false;
-                            _dispatcher.BeginInvoke(() => RadialDismissRequested?.Invoke());
+                            Dispatcher.UIThread.Post(() => RadialDismissRequested?.Invoke());
                             if (inside)
                             {
                                 return new IntPtr(1);
@@ -458,7 +465,7 @@ public sealed class UnifiedInputService : IDisposable
             {
                 _isRadialOpen = false;
                 Interlocked.Increment(ref _radialSessionId);
-                _dispatcher.BeginInvoke(() => RadialDismissRequested?.Invoke());
+                Dispatcher.UIThread.Post(() => RadialDismissRequested?.Invoke());
                 return new IntPtr(1);
             }
 
@@ -474,7 +481,7 @@ public sealed class UnifiedInputService : IDisposable
                     if (!_pttActive)
                     {
                         _pttActive = true;
-                        _dispatcher.BeginInvoke(() => PushToTalkStarted?.Invoke());
+                        Dispatcher.UIThread.Post(() => PushToTalkStarted?.Invoke());
                     }
 
                     return new IntPtr(1);
@@ -492,7 +499,7 @@ public sealed class UnifiedInputService : IDisposable
                     if (!_textHotkeyDown)
                     {
                         _textHotkeyDown = true;
-                        _dispatcher.BeginInvoke(() => TextHudTriggered?.Invoke());
+                        Dispatcher.UIThread.Post(() => TextHudTriggered?.Invoke());
                     }
 
                     return new IntPtr(1);
@@ -505,7 +512,7 @@ public sealed class UnifiedInputService : IDisposable
                     if (!_captureHotkeyDown)
                     {
                         _captureHotkeyDown = true;
-                        _dispatcher.BeginInvoke(() => CaptureTriggered?.Invoke());
+                        Dispatcher.UIThread.Post(() => CaptureTriggered?.Invoke());
                     }
 
                     return new IntPtr(1);
@@ -530,7 +537,7 @@ public sealed class UnifiedInputService : IDisposable
                      (_pttHotkey.Shift && IsShiftKey(vk))))
                 {
                     _pttActive = false;
-                    _dispatcher.BeginInvoke(() => PushToTalkStopped?.Invoke());
+                    Dispatcher.UIThread.Post(() => PushToTalkStopped?.Invoke());
                     if (vk == _pttHotkey.VirtualKey)
                     {
                         return new IntPtr(1);
@@ -548,7 +555,7 @@ public sealed class UnifiedInputService : IDisposable
         Volatile.Write(ref _latestMoveY, y);
         if (Interlocked.Exchange(ref _moveDispatchPending, 1) == 0)
         {
-            _dispatcher.BeginInvoke(() =>
+            Dispatcher.UIThread.Post(() =>
             {
                 Interlocked.Exchange(ref _moveDispatchPending, 0);
                 if (_isRadialOpen)
@@ -609,17 +616,21 @@ public sealed class UnifiedInputService : IDisposable
         }
 
         _disposed = true;
-        _holdTimer.Stop();
-        if (_mouseHook != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWindowsHookEx(_mouseHook);
-            _mouseHook = IntPtr.Zero;
-        }
+        _holdTimer?.Stop();
 
-        if (_keyboardHook != IntPtr.Zero)
+        if (OperatingSystem.IsWindows())
         {
-            NativeMethods.UnhookWindowsHookEx(_keyboardHook);
-            _keyboardHook = IntPtr.Zero;
+            if (_mouseHook != IntPtr.Zero)
+            {
+                NativeMethods.UnhookWindowsHookEx(_mouseHook);
+                _mouseHook = IntPtr.Zero;
+            }
+
+            if (_keyboardHook != IntPtr.Zero)
+            {
+                NativeMethods.UnhookWindowsHookEx(_keyboardHook);
+                _keyboardHook = IntPtr.Zero;
+            }
         }
     }
 }

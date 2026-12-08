@@ -4,18 +4,21 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using FrogHub.Models;
-using Microsoft.VisualBasic.FileIO;
 using NAudio.CoreAudioApi;
 
 namespace FrogHub.Services;
 
 /// <summary>
-/// Executes approved F.R.O.G. actions (apps, workspaces, media, timers, Pomodoro, Obsidian, Antigravity, files, PowerShell).
+/// Executes approved F.R.O.G. actions (apps, workspaces, media, timers, Pomodoro, Obsidian, Antigravity, files, shell/PowerShell)
+/// across Windows and Linux.
 /// </summary>
-public sealed class ActionExecutor
+public sealed partial class ActionExecutor
 {
     private readonly TimerService _timerService;
     private readonly WorkspaceService _workspaceService;
@@ -44,11 +47,12 @@ public sealed class ActionExecutor
                 "start_pomodoro" => ExecuteStartPomodoro(action),
                 "obsidian_quick_note" => ExecuteObsidianNote(config, action),
                 "open_obsidian_note" => ExecuteOpenObsidianNote(config, action),
-                "open_folder_vscode" => ExecuteOpenFolder(config.VsCodeExecutable, action, string.Empty),
-                "open_folder_terminal" => ExecuteOpenFolder(config.TerminalExecutable, action, "-d "),
+                "open_folder_vscode" => ExecuteOpenFolderVsCode(config, action),
+                "open_folder_terminal" => ExecuteOpenFolderTerminal(config, action),
                 "escalate_antigravity" => ExecuteEscalateAntigravity(config, action),
                 "copy_text" => ExecuteCopyText(action),
                 "run_powershell" => await ExecutePowerShellAsync(action).ConfigureAwait(false),
+                "run_shell" => await ExecuteShellAsync(action).ConfigureAwait(false),
                 "file_rename" => ExecuteFileRename(action),
                 "file_move" => ExecuteFileMove(action),
                 "file_sort" => ExecuteFileSort(action),
@@ -114,6 +118,22 @@ public sealed class ActionExecutor
 
     public static int? TryGetMasterVolumePercent()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            return TryGetMasterVolumeWindows();
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return TryGetMasterVolumeLinux();
+        }
+
+        return null;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static int? TryGetMasterVolumeWindows()
+    {
         try
         {
             using var enumerator = new MMDeviceEnumerator();
@@ -126,30 +146,79 @@ public sealed class ActionExecutor
         }
     }
 
+    private static int? TryGetMasterVolumeLinux()
+    {
+        var wpctl = PlatformProcess.FindExecutable("wpctl");
+        if (!string.IsNullOrWhiteSpace(wpctl))
+        {
+            var (code, stdout, _) = PlatformProcess.RunCommand(wpctl, ["get-volume", "@DEFAULT_AUDIO_SINK@"], timeoutMs: 2000);
+            if (code == 0)
+            {
+                var m = WpctlVolumeRegex().Match(stdout);
+                if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var ratio))
+                {
+                    return (int)Math.Clamp(Math.Round(ratio * 100.0), 0, 100);
+                }
+            }
+        }
+
+        var pactl = PlatformProcess.FindExecutable("pactl");
+        if (!string.IsNullOrWhiteSpace(pactl))
+        {
+            var (code, stdout, _) = PlatformProcess.RunCommand(pactl, ["get-sink-volume", "@DEFAULT_SINK@"], timeoutMs: 2000);
+            if (code == 0)
+            {
+                var m = PercentRegex().Match(stdout);
+                if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct))
+                {
+                    return Math.Clamp(pct, 0, 100);
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static ActionExecutionResult ExecuteMediaControl(ProposedAction action)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return ExecuteMediaControlWindows(action);
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return ExecuteMediaControlLinux(action);
+        }
+
+        return new ActionExecutionResult(false, "Contrôle média non supporté sur cet OS.");
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static ActionExecutionResult ExecuteMediaControlWindows(ProposedAction action)
     {
         var cmd = action.Args.GetValueOrDefault("command", string.Empty).Trim().ToLowerInvariant();
         switch (cmd)
         {
             case "play_pause":
-                SendMediaKey(NativeMethods.VK_MEDIA_PLAY_PAUSE);
+                SendMediaKeyWindows(NativeMethods.VK_MEDIA_PLAY_PAUSE);
                 return new ActionExecutionResult(true, "Lecture/Pause basculée.");
             case "next":
-                SendMediaKey(NativeMethods.VK_MEDIA_NEXT_TRACK);
+                SendMediaKeyWindows(NativeMethods.VK_MEDIA_NEXT_TRACK);
                 return new ActionExecutionResult(true, "Piste suivante.");
             case "previous":
-                SendMediaKey(NativeMethods.VK_MEDIA_PREV_TRACK);
+                SendMediaKeyWindows(NativeMethods.VK_MEDIA_PREV_TRACK);
                 return new ActionExecutionResult(true, "Piste précédente.");
             case "mute":
-                return AdjustAudio(endpoint => endpoint.AudioEndpointVolume.Mute = !endpoint.AudioEndpointVolume.Mute, "Sourdine basculée.");
+                return AdjustAudioWindows(endpoint => endpoint.AudioEndpointVolume.Mute = !endpoint.AudioEndpointVolume.Mute, "Sourdine basculée.");
             case "volume_up":
-                return AdjustAudio(endpoint =>
+                return AdjustAudioWindows(endpoint =>
                 {
                     var cur = endpoint.AudioEndpointVolume.MasterVolumeLevelScalar;
                     endpoint.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(cur + 0.10f, 0f, 1f);
                 }, "Volume augmenté (+10%).");
             case "volume_down":
-                return AdjustAudio(endpoint =>
+                return AdjustAudioWindows(endpoint =>
                 {
                     var cur = endpoint.AudioEndpointVolume.MasterVolumeLevelScalar;
                     endpoint.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(cur - 0.10f, 0f, 1f);
@@ -162,7 +231,7 @@ public sealed class ActionExecutor
                 }
 
                 var clamped = Math.Clamp(pct, 0f, 100f);
-                return AdjustAudio(
+                return AdjustAudioWindows(
                     endpoint => endpoint.AudioEndpointVolume.MasterVolumeLevelScalar = clamped / 100f,
                     $"Volume réglé à {Math.Round(clamped)}%.");
             default:
@@ -170,13 +239,112 @@ public sealed class ActionExecutor
         }
     }
 
-    private static void SendMediaKey(byte vk)
+    private static ActionExecutionResult ExecuteMediaControlLinux(ProposedAction action)
+    {
+        var cmd = action.Args.GetValueOrDefault("command", string.Empty).Trim().ToLowerInvariant();
+        switch (cmd)
+        {
+            case "play_pause":
+            case "next":
+            case "previous":
+            {
+                var playerctl = PlatformProcess.FindExecutable("playerctl");
+                if (string.IsNullOrWhiteSpace(playerctl))
+                {
+                    return new ActionExecutionResult(false, "`playerctl` introuvable pour le contrôle média.");
+                }
+
+                var arg = cmd switch
+                {
+                    "play_pause" => "play-pause",
+                    "next" => "next",
+                    _ => "previous"
+                };
+                var (code, _, err) = PlatformProcess.RunCommand(playerctl, [arg], timeoutMs: 2500);
+                var label = cmd switch
+                {
+                    "play_pause" => "Lecture/Pause basculée.",
+                    "next" => "Piste suivante.",
+                    _ => "Piste précédente."
+                };
+                return code == 0
+                    ? new ActionExecutionResult(true, label)
+                    : new ActionExecutionResult(false, string.IsNullOrWhiteSpace(err) ? "Aucun lecteur média actif." : err.Trim());
+            }
+
+            case "mute":
+                return RunLinuxVolumeCommand(
+                    wpctlArgs: ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+                    pactlArgs: ["set-sink-mute", "@DEFAULT_SINK@", "toggle"],
+                    successMessage: "Sourdine basculée.");
+
+            case "volume_up":
+                return RunLinuxVolumeCommand(
+                    wpctlArgs: ["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "10%+"],
+                    pactlArgs: ["set-sink-volume", "@DEFAULT_SINK@", "+10%"],
+                    successMessage: "Volume augmenté (+10%).");
+
+            case "volume_down":
+                return RunLinuxVolumeCommand(
+                    wpctlArgs: ["set-volume", "@DEFAULT_AUDIO_SINK@", "10%-"],
+                    pactlArgs: ["set-sink-volume", "@DEFAULT_SINK@", "-10%"],
+                    successMessage: "Volume diminué (-10%).");
+
+            case "set_volume":
+            {
+                if (!action.Args.TryGetValue("value", out var rawVal) ||
+                    !float.TryParse(rawVal, NumberStyles.Float, CultureInfo.InvariantCulture, out var pct))
+                {
+                    return new ActionExecutionResult(false, "Valeur de volume invalide.");
+                }
+
+                var clamped = (int)Math.Round(Math.Clamp(pct, 0f, 100f));
+                var ratio = (clamped / 100.0).ToString("0.00", CultureInfo.InvariantCulture);
+                return RunLinuxVolumeCommand(
+                    wpctlArgs: ["set-volume", "@DEFAULT_AUDIO_SINK@", ratio],
+                    pactlArgs: ["set-sink-volume", "@DEFAULT_SINK@", $"{clamped}%"],
+                    successMessage: $"Volume réglé à {clamped}%.");
+            }
+
+            default:
+                return new ActionExecutionResult(false, $"Commande média inconnue : {cmd}");
+        }
+    }
+
+    private static ActionExecutionResult RunLinuxVolumeCommand(string[] wpctlArgs, string[] pactlArgs, string successMessage)
+    {
+        var wpctl = PlatformProcess.FindExecutable("wpctl");
+        if (!string.IsNullOrWhiteSpace(wpctl))
+        {
+            var (code, _, _) = PlatformProcess.RunCommand(wpctl, wpctlArgs, timeoutMs: 2500);
+            if (code == 0)
+            {
+                return new ActionExecutionResult(true, successMessage);
+            }
+        }
+
+        var pactl = PlatformProcess.FindExecutable("pactl");
+        if (!string.IsNullOrWhiteSpace(pactl))
+        {
+            var (code, _, _) = PlatformProcess.RunCommand(pactl, pactlArgs, timeoutMs: 2500);
+            if (code == 0)
+            {
+                return new ActionExecutionResult(true, successMessage);
+            }
+        }
+
+        return new ActionExecutionResult(false, "Aucun backend audio détecté (wpctl/pactl).");
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void SendMediaKeyWindows(byte vk)
     {
         NativeMethods.keybd_event(vk, 0, NativeMethods.KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
         NativeMethods.keybd_event(vk, 0, NativeMethods.KEYEVENTF_EXTENDEDKEY | NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
 
-    private static ActionExecutionResult AdjustAudio(Action<MMDevice> mutate, string successMessage)
+    [SupportedOSPlatform("windows")]
+    private static ActionExecutionResult AdjustAudioWindows(Action<MMDevice> mutate, string successMessage)
     {
         using var enumerator = new MMDeviceEnumerator();
         using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
@@ -267,7 +435,7 @@ public sealed class ActionExecutor
         return targetPath;
     }
 
-    private static ActionExecutionResult ExecuteOpenFolder(string exeTemplate, ProposedAction action, string argPrefix)
+    private static ActionExecutionResult ExecuteOpenFolderVsCode(FrogConfig config, ProposedAction action)
     {
         var path = ConfigService.ResolvePath(action.Args.GetValueOrDefault("path", string.Empty));
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
@@ -275,18 +443,91 @@ public sealed class ActionExecutor
             return new ActionExecutionResult(false, $"Dossier introuvable : '{path}'.");
         }
 
-        var exe = ConfigService.ResolvePath(exeTemplate);
+        var exe = PlatformProcess.FindExecutable(config.VsCodeExecutable, "code", "codium");
         if (string.IsNullOrWhiteSpace(exe))
         {
-            return new ActionExecutionResult(false, "Exécutable cible non configuré.");
+            return new ActionExecutionResult(false, "Exécutable VS Code non configuré ou introuvable.");
         }
 
-        Process.Start(new ProcessStartInfo(exe)
+        var psi = new ProcessStartInfo(exe)
         {
-            Arguments = $"{argPrefix}\"{path}\"",
-            UseShellExecute = true
-        });
+            UseShellExecute = OperatingSystem.IsWindows(),
+            WorkingDirectory = path
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            psi.Arguments = $"\"{path}\"";
+        }
+        else
+        {
+            psi.ArgumentList.Add(path);
+        }
+
+        Process.Start(psi);
         return new ActionExecutionResult(true, $"Dossier ouvert : {path}");
+    }
+
+    private static ActionExecutionResult ExecuteOpenFolderTerminal(FrogConfig config, ProposedAction action)
+    {
+        var path = ConfigService.ResolvePath(action.Args.GetValueOrDefault("path", string.Empty));
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            return new ActionExecutionResult(false, $"Dossier introuvable : '{path}'.");
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            var exe = ConfigService.ResolvePath(config.TerminalExecutable);
+            if (string.IsNullOrWhiteSpace(exe))
+            {
+                return new ActionExecutionResult(false, "Terminal non configuré.");
+            }
+
+            Process.Start(new ProcessStartInfo(exe)
+            {
+                Arguments = $"-d \"{path}\"",
+                UseShellExecute = true
+            });
+            return new ActionExecutionResult(true, $"Terminal ouvert : {path}");
+        }
+
+        var term = PlatformProcess.FindExecutable(
+            config.TerminalExecutable,
+            "konsole", "kitty", "alacritty", "ghostty", "wezterm", "gnome-terminal", "xfce4-terminal", "foot", "xterm");
+        if (string.IsNullOrWhiteSpace(term))
+        {
+            return new ActionExecutionResult(false, "Aucun émulateur de terminal trouvé.");
+        }
+
+        var termName = Path.GetFileName(term).ToLowerInvariant();
+        var psi = new ProcessStartInfo(term)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = path
+        };
+        switch (termName)
+        {
+            case "konsole":
+                psi.ArgumentList.Add("--workdir");
+                psi.ArgumentList.Add(path);
+                break;
+            case "kitty":
+                psi.ArgumentList.Add("--directory");
+                psi.ArgumentList.Add(path);
+                break;
+            case "alacritty":
+            case "foot":
+                psi.ArgumentList.Add("--working-directory");
+                psi.ArgumentList.Add(path);
+                break;
+            case "gnome-terminal":
+            case "xfce4-terminal":
+                psi.ArgumentList.Add($"--working-directory={path}");
+                break;
+        }
+
+        Process.Start(psi);
+        return new ActionExecutionResult(true, $"Terminal ouvert : {path}");
     }
 
     public ActionExecutionResult EscalateToAntigravity(FrogConfig config, string prompt)
@@ -328,48 +569,56 @@ public sealed class ActionExecutor
             return new ActionExecutionResult(false, "Commande PowerShell vide.");
         }
 
-        var encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-        var psi = new ProcessStartInfo("powershell.exe")
+        if (OperatingSystem.IsWindows())
         {
-            Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encodedCommand}",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        using var proc = Process.Start(psi);
-        if (proc is null)
-        {
-            return new ActionExecutionResult(false, "Échec du démarrage de PowerShell.");
+            var encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
+            return await RunShellProcessAsync(
+                "powershell.exe",
+                ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encodedCommand],
+                "PowerShell").ConfigureAwait(false);
         }
 
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-        var stderrTask = proc.StandardError.ReadToEndAsync();
-        var waitTask = proc.WaitForExitAsync();
-        var completed = await Task.WhenAny(waitTask, Task.Delay(TimeSpan.FromSeconds(15))).ConfigureAwait(false);
-        if (completed != waitTask)
+        // On Linux/macOS: prefer pwsh if installed, otherwise fall back to bash.
+        var pwsh = PlatformProcess.FindExecutable("pwsh");
+        if (!string.IsNullOrWhiteSpace(pwsh))
         {
-            try
-            {
-                if (!proc.HasExited)
-                {
-                    proc.Kill(entireProcessTree: true);
-                }
-            }
-            catch
-            {
-                // Ignore kill races.
-            }
+            var encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
+            return await RunShellProcessAsync(
+                pwsh,
+                ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedCommand],
+                "PowerShell").ConfigureAwait(false);
         }
 
-        var stdout = (await stdoutTask.ConfigureAwait(false)).Trim();
-        var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+        return await ExecuteShellAsync(action).ConfigureAwait(false);
+    }
 
-        if (!proc.HasExited)
+    internal static async Task<ActionExecutionResult> ExecuteShellAsync(ProposedAction action)
+    {
+        var command = action.Args.GetValueOrDefault("command", string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(command))
         {
-            return new ActionExecutionResult(false, "Commande PowerShell interrompue (timeout 15s).");
+            return new ActionExecutionResult(false, "Commande shell vide.");
         }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return await ExecutePowerShellAsync(action).ConfigureAwait(false);
+        }
+
+        var shell = File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh";
+        return await RunShellProcessAsync(shell, ["-c", command], "Shell").ConfigureAwait(false);
+    }
+
+    private static async Task<ActionExecutionResult> RunShellProcessAsync(string executable, string[] args, string label)
+    {
+        var (exitCode, stdoutRaw, stderrRaw) = await PlatformProcess.RunCommandAsync(executable, args, timeoutMs: 15000).ConfigureAwait(false);
+        if (exitCode == -1 && stderrRaw == "Timeout")
+        {
+            return new ActionExecutionResult(false, $"Commande {label} interrompue (timeout 15s).");
+        }
+
+        var stdout = stdoutRaw.Trim();
+        var stderr = stderrRaw.Trim();
 
         var combined = string.IsNullOrWhiteSpace(stderr)
             ? stdout
@@ -380,9 +629,9 @@ public sealed class ActionExecutor
             combined = combined[..1200] + "\n...[tronqué]";
         }
 
-        var ok = proc.ExitCode == 0;
+        var ok = exitCode == 0;
         var message = string.IsNullOrWhiteSpace(combined)
-            ? (ok ? "Commande PowerShell exécutée." : $"Échec PowerShell (code {proc.ExitCode}).")
+            ? (ok ? $"Commande {label} exécutée." : $"Échec {label} (code {exitCode}).")
             : combined;
         return new ActionExecutionResult(ok, message);
     }
@@ -496,7 +745,7 @@ public sealed class ActionExecutor
         return new ActionExecutionResult(true, $"Fichier écrit : {Path.GetFileName(path)}.");
     }
 
-    private static ActionExecutionResult ExecuteFileDelete(ProposedAction action)
+    internal static ActionExecutionResult ExecuteFileDelete(ProposedAction action)
     {
         var path = ConfigService.ResolvePath(action.Args.GetValueOrDefault("path", string.Empty));
         if (string.IsNullOrWhiteSpace(path))
@@ -504,19 +753,98 @@ public sealed class ActionExecutor
             return new ActionExecutionResult(false, "Chemin manquant.");
         }
 
-        if (File.Exists(path))
+        var isFile = File.Exists(path);
+        var isDir = Directory.Exists(path);
+        if (!isFile && !isDir)
         {
-            FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-            return new ActionExecutionResult(true, $"Envoyé à la corbeille : {Path.GetFileName(path)}.");
+            return new ActionExecutionResult(false, $"Élément introuvable : {path}");
         }
 
-        if (Directory.Exists(path))
+        var ok = OperatingSystem.IsWindows()
+            ? MoveToRecycleBinWindows(path)
+            : MoveToTrashLinux(path, isDir);
+
+        if (!ok)
         {
-            FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-            return new ActionExecutionResult(true, $"Dossier envoyé à la corbeille : {Path.GetFileName(path)}.");
+            return new ActionExecutionResult(false, $"Impossible d'envoyer à la corbeille : {Path.GetFileName(path)}.");
         }
 
-        return new ActionExecutionResult(false, $"Élément introuvable : {path}");
+        return isDir
+            ? new ActionExecutionResult(true, $"Dossier envoyé à la corbeille : {Path.GetFileName(path)}.")
+            : new ActionExecutionResult(true, $"Envoyé à la corbeille : {Path.GetFileName(path)}.");
+    }
+
+    private static bool MoveToRecycleBinWindows(string path)
+    {
+        var op = new NativeMethods.SHFILEOPSTRUCT
+        {
+            wFunc = NativeMethods.FO_DELETE,
+            pFrom = path + "\0\0",
+            fFlags = NativeMethods.FOF_ALLOWUNDO | NativeMethods.FOF_NOCONFIRMATION | NativeMethods.FOF_SILENT
+        };
+        return NativeMethods.SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted;
+    }
+
+    private static bool MoveToTrashLinux(string path, bool isDir)
+    {
+        var gio = PlatformProcess.FindExecutable("gio");
+        if (!string.IsNullOrWhiteSpace(gio))
+        {
+            var (code, _, _) = PlatformProcess.RunCommand(gio, ["trash", path], timeoutMs: 5000);
+            if (code == 0)
+            {
+                return true;
+            }
+        }
+
+        var kioclient = PlatformProcess.FindExecutable("kioclient", "kioclient5");
+        if (!string.IsNullOrWhiteSpace(kioclient))
+        {
+            var (code, _, _) = PlatformProcess.RunCommand(kioclient, ["move", path, "trash:/"], timeoutMs: 5000);
+            if (code == 0)
+            {
+                return true;
+            }
+        }
+
+        // Manual FreeDesktop.org Trash specification fallback (~/.local/share/Trash)
+        try
+        {
+            var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME")
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
+            var trashFiles = Path.Combine(dataHome, "Trash", "files");
+            var trashInfo = Path.Combine(dataHome, "Trash", "info");
+            Directory.CreateDirectory(trashFiles);
+            Directory.CreateDirectory(trashInfo);
+
+            var baseName = Path.GetFileName(path.TrimEnd('/'));
+            var uniqueName = baseName;
+            var counter = 1;
+            while (File.Exists(Path.Combine(trashFiles, uniqueName)) || Directory.Exists(Path.Combine(trashFiles, uniqueName)))
+            {
+                uniqueName = $"{baseName}.{counter++}";
+            }
+
+            var infoContent = $"[Trash Info]\nPath={Uri.EscapeDataString(path).Replace("%2F", "/")}\nDeletionDate={DateTime.Now:yyyy-MM-ddTHH:mm:ss}\n";
+            File.WriteAllText(Path.Combine(trashInfo, uniqueName + ".trashinfo"), infoContent, Encoding.UTF8);
+
+            var target = Path.Combine(trashFiles, uniqueName);
+            if (isDir)
+            {
+                Directory.Move(path, target);
+            }
+            else
+            {
+                File.Move(path, target);
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Manual trash fallback failed for '{path}'", ex);
+            return false;
+        }
     }
 
     private static string? CategorizeExtension(string ext) => ext switch
@@ -524,7 +852,7 @@ public sealed class ActionExecutor
         ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".svg" or ".bmp" => "Images",
         ".pdf" or ".doc" or ".docx" or ".txt" or ".md" or ".xlsx" or ".csv" or ".pptx" => "Documents",
         ".zip" or ".rar" or ".7z" or ".tar" or ".gz" => "Archives",
-        ".cs" or ".py" or ".js" or ".ts" or ".json" or ".xml" or ".ps1" or ".xaml" => "Code",
+        ".cs" or ".py" or ".js" or ".ts" or ".json" or ".xml" or ".ps1" or ".sh" or ".xaml" or ".axaml" => "Code",
         ".mp4" or ".mkv" or ".mov" or ".mp3" or ".wav" or ".flac" => "Médias",
         _ => null
     };
@@ -534,4 +862,10 @@ public sealed class ActionExecutor
         var invalid = Path.GetInvalidFileNameChars();
         return new string(name.Where(c => !invalid.Contains(c)).ToArray());
     }
+
+    [GeneratedRegex(@"Volume:\s*([0-9]+(?:\.[0-9]+)?)", RegexOptions.IgnoreCase)]
+    private static partial Regex WpctlVolumeRegex();
+
+    [GeneratedRegex(@"(\d{1,3})%")]
+    private static partial Regex PercentRegex();
 }

@@ -72,7 +72,9 @@ public sealed record ActivityLogEntry(
     bool IsWarning = false);
 
 /// <summary>
-/// Persisted unified configuration schema for F.R.O.G. (%LOCALAPPDATA%\FrogHub\config.json).
+/// Persisted unified configuration schema for F.R.O.G.
+/// Windows: %LOCALAPPDATA%\FrogHub\config.json
+/// Linux: ~/.local/share/FrogHub/config.json
 /// </summary>
 public sealed class FrogConfig
 {
@@ -98,20 +100,36 @@ public sealed class FrogConfig
 
     // Voice (STT + TTS)
     public string WhisperLanguage { get; set; } = "fr";
-    public string WhisperModelPath { get; set; } = @"%LOCALAPPDATA%\FrogHub\models\whisper\ggml-base.bin";
+    public string WhisperModelPath { get; set; } = OperatingSystem.IsWindows()
+        ? @"%LOCALAPPDATA%\FrogHub\models\whisper\ggml-base.bin"
+        : "~/.local/share/FrogHub/models/whisper/ggml-base.bin";
     public bool SpeakOnVoiceTrigger { get; set; } = true;
     public bool SpeakOnTextTrigger { get; set; } = false;
-    public string PiperExecutablePath { get; set; } = @"%LOCALAPPDATA%\FrogHub\piper\piper.exe";
-    public string PiperModelPath { get; set; } = @"%LOCALAPPDATA%\FrogHub\models\piper\fr_FR-upmc-medium.onnx";
+    public string PiperExecutablePath { get; set; } = OperatingSystem.IsWindows()
+        ? @"%LOCALAPPDATA%\FrogHub\piper\piper.exe"
+        : "piper";
+    public string PiperModelPath { get; set; } = OperatingSystem.IsWindows()
+        ? @"%LOCALAPPDATA%\FrogHub\models\piper\fr_FR-upmc-medium.onnx"
+        : "~/.local/share/FrogHub/models/piper/fr_FR-upmc-medium.onnx";
 
     // Integrations
     public string ObsidianVaultPath { get; set; } = string.Empty;
     public string ObsidianInboxFolder { get; set; } = "Inbox";
-    public string AntigravityExecutable { get; set; } = @"%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe";
-    public string VsCodeExecutable { get; set; } = @"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe";
-    public string TerminalExecutable { get; set; } = @"%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe";
-    public string LmStudioExecutable { get; set; } = @"%LOCALAPPDATA%\Programs\LM Studio\LM Studio.exe";
-    public string LmsCliPath { get; set; } = @"%USERPROFILE%\.lmstudio\bin\lms.exe";
+    public string AntigravityExecutable { get; set; } = OperatingSystem.IsWindows()
+        ? @"%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe"
+        : "antigravity";
+    public string VsCodeExecutable { get; set; } = OperatingSystem.IsWindows()
+        ? @"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe"
+        : "code";
+    public string TerminalExecutable { get; set; } = OperatingSystem.IsWindows()
+        ? @"%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+        : "konsole";
+    public string LmStudioExecutable { get; set; } = OperatingSystem.IsWindows()
+        ? @"%LOCALAPPDATA%\Programs\LM Studio\LM Studio.exe"
+        : "lm-studio";
+    public string LmsCliPath { get; set; } = OperatingSystem.IsWindows()
+        ? @"%USERPROFILE%\.lmstudio\bin\lms.exe"
+        : "~/.lmstudio/bin/lms";
 
     // Workspaces & Startup
     public List<WorkspaceMode> Workspaces { get; set; } = CreateDefaultWorkspaces();
@@ -136,6 +154,9 @@ public sealed class FrogConfig
     }
 
     public static List<RadialWheel> CreateDefaultWheels() =>
+        OperatingSystem.IsWindows() ? CreateWindowsDefaultWheels() : CreateLinuxDefaultWheels();
+
+    private static List<RadialWheel> CreateWindowsDefaultWheels() =>
     [
         new RadialWheel
         {
@@ -159,6 +180,34 @@ public sealed class FrogConfig
                 new() { Name = "Explorateur", Executable = @"C:\Windows\explorer.exe", ProcessName = string.Empty, AccentHex = "#F59E0B" },
                 new() { Name = "Blockbench", Executable = @"%LOCALAPPDATA%\Programs\Blockbench\Blockbench.exe", ProcessName = "Blockbench", AccentHex = "#38BDF8" },
                 new() { Name = "LM Studio", Executable = @"%LOCALAPPDATA%\Programs\LM Studio\LM Studio.exe", ProcessName = "LM Studio", AccentHex = "#EC4899" }
+            ]
+        }
+    ];
+
+    private static List<RadialWheel> CreateLinuxDefaultWheels() =>
+    [
+        new RadialWheel
+        {
+            Name = "Principal",
+            Items =
+            [
+                new() { Name = "Opera", Executable = "opera", ProcessName = "opera", AccentHex = "#FF1B2D" },
+                new() { Name = "Discord", Executable = "discord", ProcessName = "Discord", AccentHex = "#5865F2" },
+                new() { Name = "VS Code", Executable = "code", ProcessName = "code", AccentHex = "#007ACC" },
+                new() { Name = "Antigravity", Executable = "antigravity", ProcessName = "antigravity", AccentHex = "#10B981" },
+                new() { Name = "Steam", Executable = "steam", ProcessName = "steam", AccentHex = "#1B9CFC", FocusFallbackUri = "steam://open/main" }
+            ]
+        },
+        new RadialWheel
+        {
+            Name = "Outils",
+            Items =
+            [
+                new() { Name = "Obsidian", Executable = "obsidian", ProcessName = "obsidian", AccentHex = "#A855F7" },
+                new() { Name = "Terminal", Executable = "konsole", ProcessName = "konsole", AccentHex = "#10B981" },
+                new() { Name = "Explorateur", Executable = "dolphin", ProcessName = "dolphin", AccentHex = "#F59E0B" },
+                new() { Name = "Blockbench", Executable = "blockbench", ProcessName = "blockbench", AccentHex = "#38BDF8" },
+                new() { Name = "LM Studio", Executable = "lm-studio", ProcessName = "lm-studio", AccentHex = "#EC4899" }
             ]
         }
     ];

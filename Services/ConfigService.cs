@@ -312,12 +312,37 @@ public sealed class ConfigService
 
     public static string? DetectObsidianVaultPath()
     {
-        try
+        var candidates = new List<string>
         {
-            var obsidianJson = Path.Combine(
+            Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "obsidian",
-                "obsidian.json");
+                "obsidian.json")
+        };
+
+        if (OperatingSystem.IsLinux())
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            candidates.Add(Path.Combine(home, ".config", "obsidian", "obsidian.json"));
+            candidates.Add(Path.Combine(home, ".var", "app", "md.obsidian.Obsidian", "config", "obsidian", "obsidian.json"));
+        }
+
+        foreach (var obsidianJson in candidates.Distinct(StringComparer.Ordinal))
+        {
+            var found = TryReadObsidianVaultFromJson(obsidianJson);
+            if (!string.IsNullOrWhiteSpace(found))
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? TryReadObsidianVaultFromJson(string obsidianJson)
+    {
+        try
+        {
             if (!File.Exists(obsidianJson))
             {
                 return null;
@@ -363,6 +388,35 @@ public sealed class ConfigService
             return string.Empty;
         }
 
-        return Environment.ExpandEnvironmentVariables(raw.Trim());
+        var path = raw.Trim();
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+            if (path == "~")
+            {
+                path = home;
+            }
+            else if (path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
+            {
+                path = Path.Combine(home, path[2..]);
+            }
+
+            path = path
+                .Replace("%LOCALAPPDATA%", localAppData, StringComparison.OrdinalIgnoreCase)
+                .Replace("%APPDATA%", appData, StringComparison.OrdinalIgnoreCase)
+                .Replace("%USERPROFILE%", home, StringComparison.OrdinalIgnoreCase)
+                .Replace("$HOME", home, StringComparison.Ordinal);
+
+            if (path.Contains('\\') && !path.Contains("://", StringComparison.Ordinal))
+            {
+                path = path.Replace('\\', '/');
+            }
+        }
+
+        return Environment.ExpandEnvironmentVariables(path);
     }
 }

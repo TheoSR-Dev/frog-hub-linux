@@ -1,18 +1,24 @@
 using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
-using System.Windows.Threading;
+using System.Threading;
+using Avalonia.Threading;
 using FrogHub.Models;
 
 namespace FrogHub.Services;
 
 /// <summary>
-/// Lightweight Win32 CPU/RAM/Battery telemetry sampler active only while HUD is displayed.
+/// Lightweight cross-platform CPU/RAM/Battery telemetry sampler active only while HUD is displayed.
+/// - Windows: Win32 GetSystemTimes, GlobalMemoryStatusEx, GetSystemPowerStatus.
+/// - Linux: /proc/stat, /proc/meminfo, /sys/class/power_supply.
 /// </summary>
 public sealed class SystemTelemetryService : IDisposable
 {
-    private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer? _uiTimer;
     private ulong _prevIdle;
-    private ulong _prevKernel;
+    private ulong _prevTotalOrKernel;
     private ulong _prevUser;
     private bool _hasPrevTimes;
 
@@ -20,29 +26,28 @@ public sealed class SystemTelemetryService : IDisposable
 
     public SystemTelemetrySnapshot Latest { get; private set; } = new(0, 0, 0, 0, false, 0, false);
 
-    public SystemTelemetryService(Dispatcher dispatcher)
+    public SystemTelemetryService(bool useUiTimer = true)
     {
-        _timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+        if (useUiTimer)
         {
-            Interval = TimeSpan.FromSeconds(1.5)
-        };
-        _timer.Tick += (_, _) => SampleAndPublish();
+            _uiTimer = new DispatcherTimer(TimeSpan.FromSeconds(1.5), DispatcherPriority.Background, (_, _) => SampleAndPublish());
+        }
     }
 
     public void Start()
     {
         SampleAndPublish();
-        if (!_timer.IsEnabled)
+        if (_uiTimer is not null && !_uiTimer.IsEnabled)
         {
-            _timer.Start();
+            _uiTimer.Start();
         }
     }
 
     public void Stop()
     {
-        if (_timer.IsEnabled)
+        if (_uiTimer is not null && _uiTimer.IsEnabled)
         {
-            _timer.Stop();
+            _uiTimer.Stop();
         }
     }
 
@@ -53,7 +58,22 @@ public sealed class SystemTelemetryService : IDisposable
         TelemetryUpdated?.Invoke(snapshot);
     }
 
-    private SystemTelemetrySnapshot CaptureSnapshot()
+    public SystemTelemetrySnapshot CaptureSnapshot()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return CaptureWindowsSnapshot();
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return CaptureLinuxSnapshot();
+        }
+
+        return Latest;
+    }
+
+    private SystemTelemetrySnapshot CaptureWindowsSnapshot()
     {
         double cpuPct = Latest.CpuPercent;
         if (NativeMethods.GetSystemTimes(out var idleFt, out var kernelFt, out var userFt))
@@ -65,7 +85,7 @@ public sealed class SystemTelemetryService : IDisposable
             if (_hasPrevTimes)
             {
                 var idleDiff = idle >= _prevIdle ? idle - _prevIdle : 0;
-                var kernelDiff = kernel >= _prevKernel ? kernel - _prevKernel : 0;
+                var kernelDiff = kernel >= _prevTotalOrKernel ? kernel - _prevTotalOrKernel : 0;
                 var userDiff = user >= _prevUser ? user - _prevUser : 0;
                 var total = kernelDiff + userDiff;
                 if (total > 0)
@@ -76,7 +96,7 @@ public sealed class SystemTelemetryService : IDisposable
             }
 
             _prevIdle = idle;
-            _prevKernel = kernel;
+            _prevTotalOrKernel = kernel;
             _prevUser = user;
             _hasPrevTimes = true;
         }
@@ -96,7 +116,6 @@ public sealed class SystemTelemetryService : IDisposable
         bool isCharging = false;
         if (NativeMethods.GetSystemPowerStatus(out var pwr))
         {
-            // BatteryFlag == 128 means no system battery; 255 unknown.
             if (pwr.BatteryFlag != 128 && pwr.BatteryFlag != 255 && pwr.BatteryLifePercent <= 100)
             {
                 hasBattery = true;
@@ -113,6 +132,196 @@ public sealed class SystemTelemetryService : IDisposable
             hasBattery,
             batteryPct,
             isCharging);
+    }
+
+    private SystemTelemetrySnapshot CaptureLinuxSnapshot()
+    {
+        double cpuPct = Latest.CpuPercent;
+        try
+        {
+            if (File.Exists("/proc/stat"))
+            {
+                var firstLine = File.ReadLines("/proc/stat").FirstOrDefault();
+                if (TryParseLinuxCpuLine(firstLine, out var idle, out var total))
+                {
+                    if (_hasPrevTimes && total > _prevTotalOrKernel)
+                    {
+                        var totalDiff = total - _prevTotalOrKernel;
+                        var idleDiff = idle >= _prevIdle ? idle - _prevIdle : 0;
+                        var active = totalDiff > idleDiff ? totalDiff - idleDiff : 0;
+                        cpuPct = Math.Clamp((active * 100.0) / totalDiff, 0.0, 100.0);
+                    }
+
+                    _prevIdle = idle;
+                    _prevTotalOrKernel = total;
+                    _hasPrevTimes = true;
+                }
+            }
+        }
+        catch
+        {
+            // Keep previous value on transient read issues.
+        }
+
+        double ramPct = 0, ramUsedGb = 0, ramTotalGb = 0;
+        try
+        {
+            if (File.Exists("/proc/meminfo"))
+            {
+                (ramPct, ramUsedGb, ramTotalGb) = ParseLinuxMemInfo(File.ReadLines("/proc/meminfo"));
+            }
+        }
+        catch
+        {
+            // Ignore.
+        }
+
+        var (hasBattery, batteryPct, isCharging) = ReadLinuxBattery();
+
+        return new SystemTelemetrySnapshot(
+            Math.Round(cpuPct, 1),
+            Math.Round(ramPct, 1),
+            Math.Round(ramUsedGb, 1),
+            Math.Round(ramTotalGb, 1),
+            hasBattery,
+            batteryPct,
+            isCharging);
+    }
+
+    internal static bool TryParseLinuxCpuLine(string? line, out ulong idleTotal, out ulong grandTotal)
+    {
+        idleTotal = 0;
+        grandTotal = 0;
+        if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("cpu ", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 5)
+        {
+            return false;
+        }
+
+        ulong sum = 0;
+        ulong idle = 0;
+        ulong iowait = 0;
+        for (var i = 1; i < parts.Length; i++)
+        {
+            if (!ulong.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+            {
+                continue;
+            }
+
+            sum += val;
+            if (i == 4) idle = val;
+            else if (i == 5) iowait = val;
+        }
+
+        if (sum == 0)
+        {
+            return false;
+        }
+
+        idleTotal = idle + iowait;
+        grandTotal = sum;
+        return true;
+    }
+
+    internal static (double RamPct, double RamUsedGb, double RamTotalGb) ParseLinuxMemInfo(System.Collections.Generic.IEnumerable<string> lines)
+    {
+        ulong totalKb = 0;
+        ulong availKb = 0;
+        ulong freeKb = 0;
+
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("MemTotal:", StringComparison.Ordinal))
+            {
+                totalKb = ExtractFirstUlong(line);
+            }
+            else if (line.StartsWith("MemAvailable:", StringComparison.Ordinal))
+            {
+                availKb = ExtractFirstUlong(line);
+            }
+            else if (line.StartsWith("MemFree:", StringComparison.Ordinal))
+            {
+                freeKb = ExtractFirstUlong(line);
+            }
+        }
+
+        if (totalKb == 0)
+        {
+            return (0, 0, 0);
+        }
+
+        var effectiveAvailKb = availKb > 0 ? availKb : freeKb;
+        var usedKb = totalKb > effectiveAvailKb ? totalKb - effectiveAvailKb : 0;
+        var totalGb = totalKb / (1024.0 * 1024.0);
+        var usedGb = usedKb / (1024.0 * 1024.0);
+        var pct = Math.Clamp((usedKb * 100.0) / totalKb, 0.0, 100.0);
+        return (pct, usedGb, totalGb);
+    }
+
+    private static ulong ExtractFirstUlong(string line)
+    {
+        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var part in parts.Skip(1))
+        {
+            if (ulong.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+            {
+                return v;
+            }
+        }
+
+        return 0;
+    }
+
+    private static (bool HasBattery, int BatteryPct, bool IsCharging) ReadLinuxBattery()
+    {
+        try
+        {
+            const string powerRoot = "/sys/class/power_supply";
+            if (!Directory.Exists(powerRoot))
+            {
+                return (false, 100, false);
+            }
+
+            foreach (var dir in Directory.EnumerateDirectories(powerRoot))
+            {
+                var typePath = Path.Combine(dir, "type");
+                var capPath = Path.Combine(dir, "capacity");
+                if (!File.Exists(typePath) || !File.Exists(capPath))
+                {
+                    continue;
+                }
+
+                var type = File.ReadAllText(typePath).Trim();
+                if (!string.Equals(type, "Battery", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var capRaw = File.ReadAllText(capPath).Trim();
+                if (!int.TryParse(capRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct))
+                {
+                    continue;
+                }
+
+                var statusPath = Path.Combine(dir, "status");
+                var status = File.Exists(statusPath) ? File.ReadAllText(statusPath).Trim() : string.Empty;
+                var charging = status.Equals("Charging", StringComparison.OrdinalIgnoreCase) ||
+                               status.Equals("Full", StringComparison.OrdinalIgnoreCase);
+
+                return (true, Math.Clamp(pct, 0, 100), charging);
+            }
+        }
+        catch
+        {
+            // Ignore sysfs errors.
+        }
+
+        return (false, 100, false);
     }
 
     public void Dispose() => Stop();

@@ -10,10 +10,19 @@ using FrogHub.Models;
 namespace FrogHub.Services;
 
 /// <summary>
-/// Launches or focuses Windows applications, Antigravity, Obsidian files, and LM Studio.
+/// Launches or focuses applications, Antigravity, Obsidian files, and LM Studio across Windows and Linux.
 /// </summary>
 public static class AppLauncher
 {
+    private static readonly string[] LinuxTerminalFallbacks =
+        ["konsole", "kitty", "alacritty", "ghostty", "wezterm", "gnome-terminal", "xfce4-terminal", "foot", "xterm"];
+
+    private static readonly string[] LinuxFileManagerFallbacks =
+        ["dolphin", "nautilus", "thunar", "nemo", "pcmanfm", "caja"];
+
+    private static readonly string[] LinuxBrowserFallbacks =
+        ["opera", "firefox", "chromium", "google-chrome", "brave", "vivaldi"];
+
     public static RadialItem? FindApp(FrogConfig config, string query)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -29,6 +38,16 @@ public static class AppLauncher
     }
 
     public static bool LaunchOrFocus(RadialItem item)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return LaunchOrFocusWindows(item);
+        }
+
+        return LaunchOrFocusLinux(item);
+    }
+
+    private static bool LaunchOrFocusWindows(RadialItem item)
     {
         try
         {
@@ -59,7 +78,7 @@ public static class AppLauncher
 
                 if (!string.IsNullOrWhiteSpace(item.FocusFallbackUri))
                 {
-                    Process.Start(new ProcessStartInfo(item.FocusFallbackUri) { UseShellExecute = true });
+                    PlatformProcess.OpenWithShell(item.FocusFallbackUri);
                     return true;
                 }
             }
@@ -99,6 +118,182 @@ public static class AppLauncher
         }
     }
 
+    private static bool LaunchOrFocusLinux(RadialItem item)
+    {
+        try
+        {
+            if (TryFocusLinuxWindow(item))
+            {
+                return true;
+            }
+
+            var exe = ConfigService.ResolvePath(item.Executable);
+            if (string.IsNullOrWhiteSpace(exe))
+            {
+                Logger.Error($"Executable not configured for '{item.Name}'");
+                return false;
+            }
+
+            if (exe.Contains("://", StringComparison.Ordinal))
+            {
+                return PlatformProcess.OpenWithShell(exe);
+            }
+
+            // Resolve executable directly, via PATH, or smart desktop fallbacks for generic tools.
+            var resolved = ResolveLinuxExecutable(exe, item);
+            if (string.IsNullOrWhiteSpace(resolved))
+            {
+                if (!string.IsNullOrWhiteSpace(item.FocusFallbackUri))
+                {
+                    return PlatformProcess.OpenWithShell(item.FocusFallbackUri);
+                }
+
+                // Special fallback for file explorer -> xdg-open home directory
+                if (item.Name.Contains("Explor", StringComparison.OrdinalIgnoreCase))
+                {
+                    return PlatformProcess.OpenWithShell(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+                }
+
+                Logger.Error($"Executable not found for '{item.Name}': '{exe}'");
+                return false;
+            }
+
+            var psi = new ProcessStartInfo(resolved)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = false,
+                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            };
+
+            foreach (var arg in PlatformProcess.SplitCommandArguments(item.Arguments))
+            {
+                psi.ArgumentList.Add(arg);
+            }
+
+            Process.Start(psi);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Failed to launch or focus '{item.Name}' on Linux", ex);
+            return false;
+        }
+    }
+
+    private static string? ResolveLinuxExecutable(string exe, RadialItem item)
+    {
+        if (ShouldRequireFileExists(exe))
+        {
+            return File.Exists(exe) ? exe : null;
+        }
+
+        var direct = PlatformProcess.FindExecutable(exe);
+        if (!string.IsNullOrWhiteSpace(direct))
+        {
+            return direct;
+        }
+
+        if (item.Name.Contains("Terminal", StringComparison.OrdinalIgnoreCase))
+        {
+            return PlatformProcess.FindExecutable(LinuxTerminalFallbacks);
+        }
+
+        if (item.Name.Contains("Explor", StringComparison.OrdinalIgnoreCase))
+        {
+            return PlatformProcess.FindExecutable(LinuxFileManagerFallbacks);
+        }
+
+        if (item.Name.Equals("Opera", StringComparison.OrdinalIgnoreCase))
+        {
+            return PlatformProcess.FindExecutable(LinuxBrowserFallbacks);
+        }
+
+        return null;
+    }
+
+    private static bool TryFocusLinuxWindow(RadialItem item)
+    {
+        var query = !string.IsNullOrWhiteSpace(item.ProcessName) ? item.ProcessName : item.Name;
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return false;
+        }
+
+        // Only attempt to focus if a matching process appears to be running.
+        var running = Process.GetProcesses().Any(p =>
+        {
+            try
+            {
+                return p.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                p.Dispose();
+            }
+        });
+
+        if (!running)
+        {
+            return false;
+        }
+
+        // KDE Wayland: kdotool
+        var kdotool = PlatformProcess.FindExecutable("kdotool");
+        if (PlatformProcess.IsKdeSession && !string.IsNullOrWhiteSpace(kdotool))
+        {
+            var (code, stdout, _) = PlatformProcess.RunCommand(kdotool, ["search", "--class", query], timeoutMs: 1500);
+            var winId = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            if (code == 0 && !string.IsNullOrWhiteSpace(winId))
+            {
+                var (actCode, _, _) = PlatformProcess.RunCommand(kdotool, ["windowactivate", winId], timeoutMs: 1500);
+                if (actCode == 0)
+                {
+                    return true;
+                }
+            }
+        }
+
+        // X11: wmctrl / xdotool
+        if (!PlatformProcess.IsWaylandSession)
+        {
+            var wmctrl = PlatformProcess.FindExecutable("wmctrl");
+            if (!string.IsNullOrWhiteSpace(wmctrl))
+            {
+                var (code, _, _) = PlatformProcess.RunCommand(wmctrl, ["-x", "-a", query], timeoutMs: 1500);
+                if (code == 0)
+                {
+                    return true;
+                }
+            }
+
+            var xdotool = PlatformProcess.FindExecutable("xdotool");
+            if (!string.IsNullOrWhiteSpace(xdotool))
+            {
+                var (code, stdout, _) = PlatformProcess.RunCommand(xdotool, ["search", "--onlyvisible", "--class", query], timeoutMs: 1500);
+                var winId = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                if (code == 0 && !string.IsNullOrWhiteSpace(winId))
+                {
+                    var (actCode, _, _) = PlatformProcess.RunCommand(xdotool, ["windowactivate", winId], timeoutMs: 1500);
+                    if (actCode == 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.FocusFallbackUri))
+        {
+            return PlatformProcess.OpenWithShell(item.FocusFallbackUri);
+        }
+
+        return false;
+    }
+
     public static bool LaunchOrFocusAntigravity(FrogConfig config)
     {
         var configured = FindApp(config, "Antigravity");
@@ -106,7 +301,7 @@ public static class AppLauncher
         {
             Name = "Antigravity",
             Executable = config.AntigravityExecutable,
-            ProcessName = "Antigravity"
+            ProcessName = OperatingSystem.IsWindows() ? "Antigravity" : "antigravity"
         };
         return LaunchOrFocus(entry);
     }
@@ -128,13 +323,11 @@ public static class AppLauncher
                 {
                     var vaultName = Path.GetFileName(vault.TrimEnd('\\', '/'));
                     var uri = $"obsidian://open?vault={Uri.EscapeDataString(vaultName)}&file={Uri.EscapeDataString(rel)}";
-                    Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
-                    return true;
+                    return PlatformProcess.OpenWithShell(uri);
                 }
             }
 
-            Process.Start(new ProcessStartInfo(fullPath) { UseShellExecute = true });
-            return true;
+            return PlatformProcess.OpenWithShell(fullPath);
         }
         catch (Exception ex)
         {
@@ -145,26 +338,20 @@ public static class AppLauncher
 
     public static async Task<(bool Started, string Message)> StartLmStudioServerAsync(FrogConfig config)
     {
-        var cliPath = ConfigService.ResolvePath(config.LmsCliPath);
+        var cliPath = PlatformProcess.FindExecutable(
+            config.LmsCliPath,
+            "lms",
+            "~/.lmstudio/bin/lms",
+            "~/.cache/lm-studio/bin/lms");
+
         if (!string.IsNullOrWhiteSpace(cliPath) && File.Exists(cliPath))
         {
             try
             {
-                var psi = new ProcessStartInfo(cliPath, "server start")
+                var (exitCode, _, _) = await PlatformProcess.RunCommandAsync(cliPath, ["server", "start"], timeoutMs: 15000).ConfigureAwait(false);
+                if (exitCode == 0)
                 {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                using var proc = Process.Start(psi);
-                if (proc is not null)
-                {
-                    await proc.WaitForExitAsync().ConfigureAwait(false);
-                    if (proc.ExitCode == 0)
-                    {
-                        return (true, "Serveur LM Studio démarré via `lms`.");
-                    }
+                    return (true, "Serveur LM Studio démarré via `lms`.");
                 }
             }
             catch (Exception ex)
@@ -177,7 +364,7 @@ public static class AppLauncher
         {
             Name = "LM Studio",
             Executable = config.LmStudioExecutable,
-            ProcessName = "LM Studio"
+            ProcessName = OperatingSystem.IsWindows() ? "LM Studio" : "lm-studio"
         };
         var ok = LaunchOrFocus(guiEntry);
         return ok

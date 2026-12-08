@@ -4,22 +4,16 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using FrogHub.Models;
 using FrogHub.Services;
-
-using WpfClipboard = System.Windows.Clipboard;
-using WpfDataFormats = System.Windows.DataFormats;
-using WpfDragEventArgs = System.Windows.DragEventArgs;
-using WpfKeyEventArgs = System.Windows.Input.KeyEventArgs;
-using WpfMouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
-using WpfPoint = System.Windows.Point;
-using WpfSize = System.Windows.Size;
 
 namespace FrogHub.UI;
 
@@ -62,10 +56,12 @@ public partial class FrogHudWindow : Window
     public event Action<WorkspaceMode>? WorkspaceActivatedRequested;
     public event Action<string>? QuickObsidianNoteRequested;
     public event Action? OpenSettingsRequested;
+    public event Action<bool>? VisibilityStateChanged;
 
     public FrogHudWindow()
     {
         InitializeComponent();
+        Icon = FrogIconFactory.CreateTrayWindowIcon(64);
 
         HudFrogMarkHost.Content = FrogIconFactory.CreateFrogMark(20);
         ToastFrogMarkHost.Content = FrogIconFactory.CreateFrogMark(20);
@@ -76,6 +72,13 @@ public partial class FrogHudWindow : Window
         WorkspacesItems.ItemsSource = _workspaces;
         ObsidianNotesList.ItemsSource = _obsidianNotes;
         ActivityLogControl.ItemsSource = _activityLog;
+
+        PromptInput.AddHandler(KeyDownEvent, PromptInput_TunnelKeyDown, RoutingStrategies.Tunnel);
+        MicBtn.AddHandler(PointerPressedEvent, MicBtn_PointerPressed, RoutingStrategies.Tunnel);
+        MicBtn.AddHandler(PointerReleasedEvent, MicBtn_PointerReleased, RoutingStrategies.Tunnel);
+
+        AddHandler(DragDrop.DragOverEvent, OnHudDragOver);
+        AddHandler(DragDrop.DropEvent, OnHudDrop);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _toastTimer.Tick += (_, _) =>
@@ -90,8 +93,6 @@ public partial class FrogHudWindow : Window
         _pomoUiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _pomoUiTimer.Tick += (_, _) => RefreshPomodoroVisuals();
 
-        Drop += OnHudDrop;
-        DragOver += OnHudDragOver;
         Deactivated += OnHudDeactivated;
         Closing += (_, e) =>
         {
@@ -153,8 +154,8 @@ public partial class FrogHudWindow : Window
         _isAmbientToastOnly = true;
         ToastPreviewText.Text = entry.Preview;
 
-        AmbientToastPanel.Visibility = Visibility.Visible;
-        HudShell.Visibility = Visibility.Collapsed;
+        AmbientToastPanel.IsVisible = true;
+        HudShell.IsVisible = false;
 
         ShowAtTopCenter(activateFocus: false);
         _toastTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(durationSeconds, 2, 12));
@@ -166,8 +167,8 @@ public partial class FrogHudWindow : Window
     {
         _toastTimer.Stop();
         _isAmbientToastOnly = false;
-        AmbientToastPanel.Visibility = Visibility.Collapsed;
-        HudShell.Visibility = Visibility.Visible;
+        AmbientToastPanel.IsVisible = false;
+        HudShell.IsVisible = true;
 
         SetCommandCenterOpen(openCommandCenter || _isCommandCenterOpen);
 
@@ -187,17 +188,19 @@ public partial class FrogHudWindow : Window
         ShowAtTopCenter(activateFocus);
         if (activateFocus)
         {
-            PromptInput.Focus();
-            Keyboard.Focus(PromptInput);
-            PromptInput.SelectAll();
+            Dispatcher.UIThread.Post(() =>
+            {
+                PromptInput.Focus();
+                PromptInput.SelectAll();
+            }, DispatcherPriority.Input);
         }
     }
 
     public void SetCommandCenterOpen(bool open)
     {
         _isCommandCenterOpen = open;
-        CommandCenterPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        HudShell.Width = open ? 860 : 740;
+        CommandCenterPanel.IsVisible = open;
+        HudShell.Width = open ? 860 : 750;
         CmdCenterToggleBtn.Content = open ? "COMPACT ▴" : "CMD CENTER ▾";
         if (open)
         {
@@ -208,7 +211,7 @@ public partial class FrogHudWindow : Window
 
         if (IsVisible && !_isAmbientToastOnly)
         {
-            RepositionTopCenter();
+            Dispatcher.UIThread.Post(RepositionTopCenter, DispatcherPriority.Render);
         }
     }
 
@@ -218,6 +221,7 @@ public partial class FrogHudWindow : Window
         _pomoUiTimer.Stop();
         _isAmbientToastOnly = false;
         Hide();
+        VisibilityStateChanged?.Invoke(false);
     }
 
     public void SetVisualState(HudVisualState state, string statusText)
@@ -225,11 +229,11 @@ public partial class FrogHudWindow : Window
         StatusLabel.Text = statusText;
         StatusPulseBadge.BorderBrush = state switch
         {
-            HudVisualState.Listening => new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44)),
-            HudVisualState.Thinking => new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x38, 0xBD, 0xF8)),
-            HudVisualState.ApprovalRequired => new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B)),
-            HudVisualState.Error => new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44)),
-            _ => new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, 0x34, 0xD3, 0x99))
+            HudVisualState.Listening => new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)),
+            HudVisualState.Thinking => new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            HudVisualState.ApprovalRequired => new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B)),
+            HudVisualState.Error => new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)),
+            _ => new SolidColorBrush(Color.FromArgb(0x66, 0x34, 0xD3, 0x99))
         };
     }
 
@@ -237,7 +241,7 @@ public partial class FrogHudWindow : Window
     {
         CpuPillText.Text = $"CPU {snap.CpuPercent:0}%";
         RamPillText.Text = $"RAM {snap.RamPercent:0}%";
-        BatteryPillBorder.Visibility = snap.HasBattery ? Visibility.Visible : Visibility.Collapsed;
+        BatteryPillBorder.IsVisible = snap.HasBattery;
         BatteryPillText.Text = snap.IsCharging ? $"BAT {snap.BatteryPercent}%⚡" : $"BAT {snap.BatteryPercent}%";
 
         CpuGaugeValue.Text = $"{snap.CpuPercent:0}%";
@@ -266,12 +270,12 @@ public partial class FrogHudWindow : Window
             {
                 var shortModel = string.IsNullOrWhiteSpace(lmModel) ? "ON" : (lmModel.Length > 14 ? lmModel[..14] : lmModel);
                 LmStatusBtn.Content = $"LM: {shortModel}";
-                LmStatusBtn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x34, 0xD3, 0x99));
+                LmStatusBtn.Foreground = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99));
             }
             else
             {
                 LmStatusBtn.Content = "LM: OFF";
-                LmStatusBtn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFC, 0xD3, 0x4D));
+                LmStatusBtn.Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xD3, 0x4D));
             }
         }
     }
@@ -279,30 +283,30 @@ public partial class FrogHudWindow : Window
     public void AddAttachment(AttachmentItem item)
     {
         _attachments.Add(item);
-        AttachmentsControl.Visibility = _attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AttachmentsControl.IsVisible = _attachments.Count > 0;
     }
 
     public void ClearAttachments()
     {
         _attachments.Clear();
-        AttachmentsControl.Visibility = Visibility.Collapsed;
+        AttachmentsControl.IsVisible = false;
     }
 
     public void DisplayResponse(AssistantResponse response)
     {
         ResponseTextBox.Text = response.Reply;
-        ResponsePanel.Visibility = string.IsNullOrWhiteSpace(response.Reply) ? Visibility.Collapsed : Visibility.Visible;
+        ResponsePanel.IsVisible = !string.IsNullOrWhiteSpace(response.Reply);
 
         var pending = response.Actions.Where(a => a.RequiresConfirmation).ToList();
         _pendingActions = pending;
         _pendingAntigravityPrompt = !string.IsNullOrWhiteSpace(response.AntigravityPrompt)
             ? response.AntigravityPrompt
-            : PromptInput.Text.Trim();
+            : (PromptInput.Text ?? string.Empty).Trim();
 
         var showApproval = pending.Count > 0 || response.EscalateToAntigravity;
-        ApprovalPanel.Visibility = showApproval ? Visibility.Visible : Visibility.Collapsed;
-        ConfirmActionsBtn.Visibility = pending.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        AntigravityBtn.Visibility = response.EscalateToAntigravity ? Visibility.Visible : Visibility.Collapsed;
+        ApprovalPanel.IsVisible = showApproval;
+        ConfirmActionsBtn.IsVisible = pending.Count > 0;
+        AntigravityBtn.IsVisible = response.EscalateToAntigravity;
 
         if (pending.Count > 0)
         {
@@ -323,7 +327,7 @@ public partial class FrogHudWindow : Window
 
         if (IsVisible && !_isAmbientToastOnly)
         {
-            RepositionTopCenter();
+            Dispatcher.UIThread.Post(RepositionTopCenter, DispatcherPriority.Render);
         }
     }
 
@@ -337,7 +341,7 @@ public partial class FrogHudWindow : Window
         ResponseTextBox.Text = string.IsNullOrWhiteSpace(ResponseTextBox.Text)
             ? note
             : $"{ResponseTextBox.Text}\n\n{note}";
-        ResponsePanel.Visibility = Visibility.Visible;
+        ResponsePanel.IsVisible = true;
     }
 
     public void RefreshClipboardVault()
@@ -378,7 +382,7 @@ public partial class FrogHudWindow : Window
         var (active, paused, rem, total, _) = _timerService.GetPomodoroStatus();
         if (!active)
         {
-            PomoPillBorder.Visibility = Visibility.Collapsed;
+            PomoPillBorder.IsVisible = false;
             PomoGaugeValue.Text = "PRÊT";
             PomoArcPath.Data = CreateGaugeArc(34, 34, 29, 0.0);
             return;
@@ -389,7 +393,7 @@ public partial class FrogHudWindow : Window
             ? $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}"
             : $"{span.Minutes:00}:{span.Seconds:00}";
 
-        PomoPillBorder.Visibility = Visibility.Visible;
+        PomoPillBorder.IsVisible = true;
         PomoPillText.Text = paused ? $"⏸ {formatted}" : $"⏱ {formatted}";
         PomoGaugeValue.Text = formatted;
         var ratio = total > 0 ? Math.Clamp((double)rem / total, 0.0, 1.0) : 0.0;
@@ -410,13 +414,12 @@ public partial class FrogHudWindow : Window
 
     private void UpdateSearchSuggestions()
     {
-        var query = PromptInput.Text;
-        InputPlaceholder.Visibility = string.IsNullOrEmpty(query) ? Visibility.Visible : Visibility.Collapsed;
+        var query = PromptInput.Text ?? string.Empty;
 
         _searchResults.Clear();
         if (_searchService is null || string.IsNullOrWhiteSpace(query))
         {
-            SearchResultsPanel.Visibility = Visibility.Collapsed;
+            SearchResultsPanel.IsVisible = false;
             return;
         }
 
@@ -425,15 +428,8 @@ public partial class FrogHudWindow : Window
             _searchResults.Add(hit);
         }
 
-        SearchResultsPanel.Visibility = _searchResults.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (_searchResults.Count > 0 && query.TrimStart().StartsWith('='))
-        {
-            SearchResultsList.SelectedIndex = 0;
-        }
-        else
-        {
-            SearchResultsList.SelectedIndex = -1;
-        }
+        SearchResultsPanel.IsVisible = _searchResults.Count > 0;
+        SearchResultsList.SelectedIndex = _searchResults.Count > 0 && query.TrimStart().StartsWith('=') ? 0 : -1;
     }
 
     private bool TryExecuteSearchSelection(UniversalSearchResult? item)
@@ -446,11 +442,10 @@ public partial class FrogHudWindow : Window
         switch (item.Kind)
         {
             case UniversalSearchKind.Calculator:
-                _clipboardService?.SuppressNext(item.Payload);
-                WpfClipboard.SetText(item.Payload);
+                _clipboardService?.SetSystemClipboardText(item.Payload);
                 AppendReplyNote($"Calcul : {item.Title} (copié).");
-                AddActivity("CALC", $"{PromptInput.Text.Trim()} = {item.Payload}");
-                SearchResultsPanel.Visibility = Visibility.Collapsed;
+                AddActivity("CALC", $"{(PromptInput.Text ?? string.Empty).Trim()} = {item.Payload}");
+                SearchResultsPanel.IsVisible = false;
                 return true;
 
             case UniversalSearchKind.App when item.AppItem is not null:
@@ -461,7 +456,7 @@ public partial class FrogHudWindow : Window
 
             case UniversalSearchKind.Workspace when item.Workspace is not null:
                 WorkspaceActivatedRequested?.Invoke(item.Workspace);
-                SearchResultsPanel.Visibility = Visibility.Collapsed;
+                SearchResultsPanel.IsVisible = false;
                 return true;
 
             case UniversalSearchKind.ObsidianNote:
@@ -472,7 +467,7 @@ public partial class FrogHudWindow : Window
 
             case UniversalSearchKind.Command:
                 ExecuteBuiltInCommand(item.Payload);
-                SearchResultsPanel.Visibility = Visibility.Collapsed;
+                SearchResultsPanel.IsVisible = false;
                 return true;
 
             default:
@@ -515,13 +510,13 @@ public partial class FrogHudWindow : Window
             return;
         }
 
-        var text = PromptInput.Text.Trim();
+        var text = (PromptInput.Text ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(text) && _attachments.Count == 0)
         {
             return;
         }
 
-        SearchResultsPanel.Visibility = Visibility.Collapsed;
+        SearchResultsPanel.IsVisible = false;
         var currentAttachments = _attachments.ToList();
         AddActivity("PROMPT", string.IsNullOrWhiteSpace(text) ? $"({currentAttachments.Count} pièce(s) jointe(s))" : text);
         QuerySubmitted?.Invoke(text, currentAttachments);
@@ -529,56 +524,55 @@ public partial class FrogHudWindow : Window
 
     private void ShowAtTopCenter(bool activateFocus)
     {
-        if (!IsLoaded)
-        {
-            Left = -10000;
-            Top = -10000;
-            Show();
-        }
-
-        UpdateLayout();
-        Measure(new WpfSize(double.PositiveInfinity, double.PositiveInfinity));
-
-        var hwnd = new WindowInteropHelper(this).EnsureHandle();
-        SetWindowNoActivate(hwnd, !activateFocus);
+        ShowActivated = activateFocus;
+        Show();
         RepositionTopCenter();
-        Visibility = Visibility.Visible;
 
-        if (activateFocus)
+        if (OperatingSystem.IsWindows())
         {
-            ForceForeground(hwnd);
+            var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+            if (hwnd != IntPtr.Zero)
+            {
+                SetWindowNoActivateWindows(hwnd, !activateFocus);
+                if (activateFocus)
+                {
+                    ForceForegroundWindows(hwnd);
+                }
+            }
         }
+        else if (activateFocus)
+        {
+            Activate();
+        }
+
+        VisibilityStateChanged?.Invoke(true);
     }
 
     private void RepositionTopCenter()
     {
-        NativeMethods.GetCursorPos(out var pt);
-        var hMon = NativeMethods.MonitorFromPoint(pt, NativeMethods.MONITOR_DEFAULTTONEAREST);
-        var mi = new NativeMethods.MONITORINFO { cbSize = (uint)Marshal.SizeOf<NativeMethods.MONITORINFO>() };
-        double leftDip = 0, topDip = 0, widthDip = SystemParameters.PrimaryScreenWidth;
-
-        var scaleX = 1.0;
-        var scaleY = 1.0;
-        if (hMon != IntPtr.Zero && NativeMethods.GetDpiForMonitor(hMon, NativeMethods.MDT_EFFECTIVE_DPI, out var dx, out var dy) == 0)
+        var screen = Screens.Primary ?? (Screens.All.Count > 0 ? Screens.All[0] : null);
+        if (OperatingSystem.IsWindows() && NativeMethods.GetCursorPos(out var pt))
         {
-            scaleX = dx / 96.0;
-            scaleY = dy / 96.0;
+            screen = Screens.ScreenFromPoint(new PixelPoint(pt.x, pt.y)) ?? screen;
         }
 
-        if (hMon != IntPtr.Zero && NativeMethods.GetMonitorInfo(hMon, ref mi))
+        if (screen is null)
         {
-            leftDip = mi.rcWork.left / scaleX;
-            topDip = mi.rcWork.top / scaleY;
-            widthDip = (mi.rcWork.right - mi.rcWork.left) / scaleX;
+            return;
         }
 
-        UpdateLayout();
-        var winWidth = ActualWidth > 10 ? ActualWidth : (HudShell.Visibility == Visibility.Visible ? HudShell.Width + 28 : 500);
-        Left = leftDip + Math.Max(0, (widthDip - winWidth) / 2.0);
-        Top = topDip + 8;
+        var scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
+        var work = screen.WorkingArea;
+        var expectedDipWidth = HudShell.IsVisible ? (HudShell.Width + 28) : 520;
+        var winWidthDip = Bounds.Width > 10 ? Bounds.Width : expectedDipWidth;
+        var winWidthPx = (int)Math.Round(winWidthDip * scale);
+
+        var leftPx = work.X + Math.Max(0, (work.Width - winWidthPx) / 2);
+        var topPx = work.Y + (int)Math.Round(10 * scale);
+        Position = new PixelPoint(leftPx, topPx);
     }
 
-    private static void SetWindowNoActivate(IntPtr hwnd, bool noActivate)
+    private static void SetWindowNoActivateWindows(IntPtr hwnd, bool noActivate)
     {
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
@@ -593,7 +587,7 @@ public partial class FrogHudWindow : Window
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED | NativeMethods.SWP_SHOWWINDOW);
     }
 
-    private static void ForceForeground(IntPtr hwnd)
+    private static void ForceForegroundWindows(IntPtr hwnd)
     {
         var fg = NativeMethods.GetForegroundWindow();
         var fgThread = fg != IntPtr.Zero ? NativeMethods.GetWindowThreadProcessId(fg, out _) : 0;
@@ -624,12 +618,12 @@ public partial class FrogHudWindow : Window
         var clamped = Math.Clamp(ratio, 0.0, 1.0);
         if (clamped <= 0.001)
         {
-            return Geometry.Empty;
+            return new PathGeometry();
         }
 
         if (clamped >= 0.999)
         {
-            return new EllipseGeometry(new WpfPoint(cx, cy), radius, radius);
+            return new EllipseGeometry(new Rect(cx - radius, cy - radius, radius * 2, radius * 2));
         }
 
         var startDeg = -90.0;
@@ -638,12 +632,21 @@ public partial class FrogHudWindow : Window
 
         var sRad = startDeg * Math.PI / 180.0;
         var eRad = endDeg * Math.PI / 180.0;
-        var p1 = new WpfPoint(cx + (radius * Math.Cos(sRad)), cy + (radius * Math.Sin(sRad)));
-        var p2 = new WpfPoint(cx + (radius * Math.Cos(eRad)), cy + (radius * Math.Sin(eRad)));
+        var p1 = new Point(cx + (radius * Math.Cos(sRad)), cy + (radius * Math.Sin(sRad)));
+        var p2 = new Point(cx + (radius * Math.Cos(eRad)), cy + (radius * Math.Sin(eRad)));
 
-        var fig = new PathFigure { StartPoint = p1, IsClosed = false };
-        fig.Segments.Add(new ArcSegment(p2, new WpfSize(radius, radius), 0, sweepDeg > 180.0, SweepDirection.Clockwise, true));
-        return new PathGeometry([fig]);
+        var fig = new PathFigure { StartPoint = p1, IsClosed = false, IsFilled = false };
+        fig.Segments!.Add(new ArcSegment
+        {
+            Point = p2,
+            Size = new Size(radius, radius),
+            IsLargeArc = sweepDeg > 180.0,
+            SweepDirection = SweepDirection.Clockwise
+        });
+
+        var pg = new PathGeometry();
+        pg.Figures!.Add(fig);
+        return pg;
     }
 
     // --- Event Handlers ---
@@ -655,35 +658,41 @@ public partial class FrogHudWindow : Window
             return;
         }
 
-        // Ignore brief deactivation if Settings or Capture dialog owns focus.
-        if (System.Windows.Application.Current?.Windows.OfType<Window>().Any(w => w != this && w.IsVisible && w.IsActive) == true)
-        {
-            return;
-        }
-
         HideHud();
     }
 
-    private void OnHudDragOver(object sender, WpfDragEventArgs e)
+    private void OnHudDragOver(object? sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(WpfDataFormats.FileDrop) || e.Data.GetDataPresent(WpfDataFormats.UnicodeText)
-            ? System.Windows.DragDropEffects.Copy
-            : System.Windows.DragDropEffects.None;
+        e.DragEffects = e.Data.Contains(DataFormats.Files) || e.Data.Contains(DataFormats.Text)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
         e.Handled = true;
     }
 
-    private void OnHudDrop(object sender, WpfDragEventArgs e)
+    private void OnHudDrop(object? sender, DragEventArgs e)
     {
-        if (e.Data.GetDataPresent(WpfDataFormats.FileDrop) && e.Data.GetData(WpfDataFormats.FileDrop) is string[] files)
+        if (e.Data.GetFiles() is { } files)
         {
-            foreach (var file in files.Take(4))
-            {
-                AddDroppedFile(file);
-            }
+            var localPaths = files
+                .Select(f => f.TryGetLocalPath())
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Cast<string>()
+                .Take(4)
+                .ToList();
 
-            ShowExpanded(activateFocus: true, statusMessage: $"{files.Length} fichier(s) joint(s).");
+            if (localPaths.Count > 0)
+            {
+                foreach (var file in localPaths)
+                {
+                    AddDroppedFile(file);
+                }
+
+                ShowExpanded(activateFocus: true, statusMessage: $"{localPaths.Count} fichier(s) joint(s).");
+                return;
+            }
         }
-        else if (e.Data.GetDataPresent(WpfDataFormats.UnicodeText) && e.Data.GetData(WpfDataFormats.UnicodeText) is string txt)
+
+        if (e.Data.GetText() is { Length: > 0 } txt)
         {
             AddAttachment(new AttachmentItem
             {
@@ -740,9 +749,9 @@ public partial class FrogHudWindow : Window
         });
     }
 
-    private void PromptInput_TextChanged(object sender, TextChangedEventArgs e) => UpdateSearchSuggestions();
+    private void PromptInput_TextChanged(object? sender, TextChangedEventArgs e) => UpdateSearchSuggestions();
 
-    private void PromptInput_PreviewKeyDown(object sender, WpfKeyEventArgs e)
+    private void PromptInput_TunnelKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
@@ -754,12 +763,12 @@ public partial class FrogHudWindow : Window
             SetCommandCenterOpen(!_isCommandCenterOpen);
             e.Handled = true;
         }
-        else if (e.Key == Key.Down && SearchResultsPanel.Visibility == Visibility.Visible && _searchResults.Count > 0)
+        else if (e.Key == Key.Down && SearchResultsPanel.IsVisible && _searchResults.Count > 0)
         {
             SearchResultsList.SelectedIndex = Math.Min(_searchResults.Count - 1, SearchResultsList.SelectedIndex + 1);
             e.Handled = true;
         }
-        else if (e.Key == Key.Up && SearchResultsPanel.Visibility == Visibility.Visible && _searchResults.Count > 0)
+        else if (e.Key == Key.Up && SearchResultsPanel.IsVisible && _searchResults.Count > 0)
         {
             SearchResultsList.SelectedIndex = Math.Max(-1, SearchResultsList.SelectedIndex - 1);
             e.Handled = true;
@@ -771,7 +780,7 @@ public partial class FrogHudWindow : Window
         }
     }
 
-    private void SearchResultsList_MouseUp(object sender, WpfMouseButtonEventArgs e)
+    private void SearchResultsList_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (SearchResultsList.SelectedItem is UniversalSearchResult hit)
         {
@@ -779,7 +788,7 @@ public partial class FrogHudWindow : Window
         }
     }
 
-    private void SearchResultsList_KeyDown(object sender, WpfKeyEventArgs e)
+    private void SearchResultsList_KeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && SearchResultsList.SelectedItem is UniversalSearchResult hit)
         {
@@ -788,61 +797,63 @@ public partial class FrogHudWindow : Window
         }
     }
 
-    private void SendBtn_Click(object sender, RoutedEventArgs e) => SubmitPrompt();
-    private void CaptureBtn_Click(object sender, RoutedEventArgs e) => CaptureRequested?.Invoke();
-    private void MicBtn_MouseDown(object sender, WpfMouseButtonEventArgs e)
+    private void SendBtn_Click(object? sender, RoutedEventArgs e) => SubmitPrompt();
+    private void CaptureBtn_Click(object? sender, RoutedEventArgs e) => CaptureRequested?.Invoke();
+
+    private void MicBtn_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        MicBtn.CaptureMouse();
-        PushToTalkMousePressed?.Invoke();
+        if (e.GetCurrentPoint(MicBtn).Properties.IsLeftButtonPressed)
+        {
+            e.Pointer.Capture(MicBtn);
+            PushToTalkMousePressed?.Invoke();
+        }
     }
 
-    private void MicBtn_MouseUp(object sender, WpfMouseButtonEventArgs e)
+    private void MicBtn_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (MicBtn.IsMouseCaptured)
-        {
-            MicBtn.ReleaseMouseCapture();
-        }
+        e.Pointer.Capture(null);
         PushToTalkMouseReleased?.Invoke();
     }
-    private void LmStatusBtn_Click(object sender, RoutedEventArgs e) => StartLmStudioRequested?.Invoke();
-    private void CmdCenterToggleBtn_Click(object sender, RoutedEventArgs e) => SetCommandCenterOpen(!_isCommandCenterOpen);
-    private void SettingsBtn_Click(object sender, RoutedEventArgs e) => OpenSettingsRequested?.Invoke();
-    private void CloseBtn_Click(object sender, RoutedEventArgs e) => HideHud();
 
-    private void RemoveAttachmentBtn_Click(object sender, RoutedEventArgs e)
+    private void LmStatusBtn_Click(object? sender, RoutedEventArgs e) => StartLmStudioRequested?.Invoke();
+    private void CmdCenterToggleBtn_Click(object? sender, RoutedEventArgs e) => SetCommandCenterOpen(!_isCommandCenterOpen);
+    private void SettingsBtn_Click(object? sender, RoutedEventArgs e) => OpenSettingsRequested?.Invoke();
+    private void CloseBtn_Click(object? sender, RoutedEventArgs e) => HideHud();
+
+    private void RemoveAttachmentBtn_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button { Tag: AttachmentItem item })
+        if (sender is Button { Tag: AttachmentItem item })
         {
             _attachments.Remove(item);
-            AttachmentsControl.Visibility = _attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            AttachmentsControl.IsVisible = _attachments.Count > 0;
         }
     }
 
-    private void ConfirmActionsBtn_Click(object sender, RoutedEventArgs e)
+    private void ConfirmActionsBtn_Click(object? sender, RoutedEventArgs e)
     {
         var actions = _pendingActions;
         _pendingActions = [];
-        ApprovalPanel.Visibility = Visibility.Collapsed;
+        ApprovalPanel.IsVisible = false;
         if (actions.Count > 0)
         {
             PendingActionsConfirmed?.Invoke(actions);
         }
     }
 
-    private void AntigravityBtn_Click(object sender, RoutedEventArgs e)
+    private void AntigravityBtn_Click(object? sender, RoutedEventArgs e)
     {
-        ApprovalPanel.Visibility = Visibility.Collapsed;
+        ApprovalPanel.IsVisible = false;
         AntigravityRequested?.Invoke(_pendingAntigravityPrompt);
     }
 
-    private void DismissApprovalBtn_Click(object sender, RoutedEventArgs e)
+    private void DismissApprovalBtn_Click(object? sender, RoutedEventArgs e)
     {
         _pendingActions = [];
-        ApprovalPanel.Visibility = Visibility.Collapsed;
+        ApprovalPanel.IsVisible = false;
         SetVisualState(HudVisualState.Idle, "Prêt.");
     }
 
-    private void ToastAskBtn_Click(object sender, RoutedEventArgs e)
+    private void ToastAskBtn_Click(object? sender, RoutedEventArgs e)
     {
         if (_toastEntry is null) return;
         AddAttachment(new AttachmentItem
@@ -854,36 +865,36 @@ public partial class FrogHudWindow : Window
         ShowExpanded(activateFocus: true, statusMessage: "Texte joint — pose ta question");
     }
 
-    private void ToastNoteBtn_Click(object sender, RoutedEventArgs e)
+    private void ToastNoteBtn_Click(object? sender, RoutedEventArgs e)
     {
         if (_toastEntry is null) return;
         QuickObsidianNoteRequested?.Invoke(_toastEntry.Text);
         HideHud();
     }
 
-    private void ToastCloseBtn_Click(object sender, RoutedEventArgs e) => HideHud();
+    private void ToastCloseBtn_Click(object? sender, RoutedEventArgs e) => HideHud();
 
-    private void Pomo25Btn_Click(object sender, RoutedEventArgs e)
+    private void Pomo25Btn_Click(object? sender, RoutedEventArgs e)
     {
         _timerService?.StartPomodoro(25);
         RefreshPomodoroVisuals();
         AddActivity("POMODORO", "Session 25m démarrée.");
     }
 
-    private void Pomo5Btn_Click(object sender, RoutedEventArgs e)
+    private void Pomo5Btn_Click(object? sender, RoutedEventArgs e)
     {
         _timerService?.StartPomodoro(5, "Pause 5m");
         RefreshPomodoroVisuals();
         AddActivity("POMODORO", "Pause 5m démarrée.");
     }
 
-    private void PomoPauseBtn_Click(object sender, RoutedEventArgs e)
+    private void PomoPauseBtn_Click(object? sender, RoutedEventArgs e)
     {
         _timerService?.TogglePausePomodoro();
         RefreshPomodoroVisuals();
     }
 
-    private void PomoStopBtn_Click(object sender, RoutedEventArgs e)
+    private void PomoStopBtn_Click(object? sender, RoutedEventArgs e)
     {
         _timerService?.StopPomodoro();
         RefreshPomodoroVisuals();
@@ -891,38 +902,42 @@ public partial class FrogHudWindow : Window
 
     private void SwitchTab(int index)
     {
-        TabModesPanel.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TabClipPanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-        TabObsidianPanel.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
-        TabLogPanel.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
+        TabModesPanel.IsVisible = index == 0;
+        TabClipPanel.IsVisible = index == 1;
+        TabObsidianPanel.IsVisible = index == 2;
+        TabLogPanel.IsVisible = index == 3;
 
-        var activeStyle = (Style)FindResource("PrimaryEmeraldButton");
-        var normalStyle = (Style)FindResource("HudButton");
-        TabModesBtn.Style = index == 0 ? activeStyle : normalStyle;
-        TabClipBtn.Style = index == 1 ? activeStyle : normalStyle;
-        TabObsidianBtn.Style = index == 2 ? activeStyle : normalStyle;
-        TabLogBtn.Style = index == 3 ? activeStyle : normalStyle;
+        SetTabButtonActive(TabModesBtn, index == 0);
+        SetTabButtonActive(TabClipBtn, index == 1);
+        SetTabButtonActive(TabObsidianBtn, index == 2);
+        SetTabButtonActive(TabLogBtn, index == 3);
     }
 
-    private void TabModesBtn_Click(object sender, RoutedEventArgs e) => SwitchTab(0);
-    private void TabClipBtn_Click(object sender, RoutedEventArgs e) { RefreshClipboardVault(); SwitchTab(1); }
-    private void TabObsidianBtn_Click(object sender, RoutedEventArgs e) { RefreshObsidianNotes(); SwitchTab(2); }
-    private void TabLogBtn_Click(object sender, RoutedEventArgs e) => SwitchTab(3);
-
-    private void WorkspaceCard_Click(object sender, RoutedEventArgs e)
+    private static void SetTabButtonActive(Button btn, bool active)
     {
-        if (sender is System.Windows.Controls.Button { Tag: WorkspaceMode ws })
+        btn.Classes.Set("primary", active);
+        btn.Classes.Set("hud", !active);
+    }
+
+    private void TabModesBtn_Click(object? sender, RoutedEventArgs e) => SwitchTab(0);
+    private void TabClipBtn_Click(object? sender, RoutedEventArgs e) { RefreshClipboardVault(); SwitchTab(1); }
+    private void TabObsidianBtn_Click(object? sender, RoutedEventArgs e) { RefreshObsidianNotes(); SwitchTab(2); }
+    private void TabLogBtn_Click(object? sender, RoutedEventArgs e) => SwitchTab(3);
+
+    private void WorkspaceCard_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: WorkspaceMode ws })
         {
             WorkspaceActivatedRequested?.Invoke(ws);
         }
     }
 
-    private void MediaPrevBtn_Click(object sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("previous");
-    private void MediaPlayBtn_Click(object sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("play_pause");
-    private void MediaNextBtn_Click(object sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("next");
-    private void MediaMuteBtn_Click(object sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("mute");
+    private void MediaPrevBtn_Click(object? sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("previous");
+    private void MediaPlayBtn_Click(object? sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("play_pause");
+    private void MediaNextBtn_Click(object? sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("next");
+    private void MediaMuteBtn_Click(object? sender, RoutedEventArgs e) => ActionExecutor.ExecuteMediaCommand("mute");
 
-    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void VolumeSlider_ValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
         if (_suppressVolumeEvent) return;
         var v = (int)Math.Round(e.NewValue);
@@ -930,29 +945,28 @@ public partial class FrogHudWindow : Window
         ActionExecutor.ExecuteMediaCommand("set_volume", v.ToString());
     }
 
-    private void ClearClipboardBtn_Click(object sender, RoutedEventArgs e) => _clipboardService?.ClearUnpinned();
+    private void ClearClipboardBtn_Click(object? sender, RoutedEventArgs e) => _clipboardService?.ClearUnpinned();
 
-    private void ClipPinBtn_Click(object sender, RoutedEventArgs e)
+    private void ClipPinBtn_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button { Tag: ClipboardEntry entry })
+        if (sender is Button { Tag: ClipboardEntry entry })
         {
             _clipboardService?.TogglePin(entry.Id);
         }
     }
 
-    private void ClipCopyBtn_Click(object sender, RoutedEventArgs e)
+    private void ClipCopyBtn_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button { Tag: ClipboardEntry entry })
+        if (sender is Button { Tag: ClipboardEntry entry })
         {
-            _clipboardService?.SuppressNext(entry.Text);
-            WpfClipboard.SetText(entry.Text);
+            _clipboardService?.SetSystemClipboardText(entry.Text);
             SetVisualState(HudVisualState.Idle, "Copié depuis le coffre F.R.O.G.");
         }
     }
 
-    private void ClipAskBtn_Click(object sender, RoutedEventArgs e)
+    private void ClipAskBtn_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button { Tag: ClipboardEntry entry })
+        if (sender is Button { Tag: ClipboardEntry entry })
         {
             AddAttachment(new AttachmentItem
             {
@@ -964,31 +978,31 @@ public partial class FrogHudWindow : Window
         }
     }
 
-    private void ClipNoteBtn_Click(object sender, RoutedEventArgs e)
+    private void ClipNoteBtn_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button { Tag: ClipboardEntry entry })
+        if (sender is Button { Tag: ClipboardEntry entry })
         {
             QuickObsidianNoteRequested?.Invoke(entry.Text);
         }
     }
 
-    private void ClipDelBtn_Click(object sender, RoutedEventArgs e)
+    private void ClipDelBtn_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.Button { Tag: ClipboardEntry entry })
+        if (sender is Button { Tag: ClipboardEntry entry })
         {
             _clipboardService?.Delete(entry.Id);
         }
     }
 
-    private void QuickObsidianSendBtn_Click(object sender, RoutedEventArgs e)
+    private void QuickObsidianSendBtn_Click(object? sender, RoutedEventArgs e)
     {
-        var text = QuickObsidianInput.Text.Trim();
+        var text = (QuickObsidianInput.Text ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(text)) return;
         QuickObsidianInput.Clear();
         QuickObsidianNoteRequested?.Invoke(text);
     }
 
-    private void ObsidianNotesList_DoubleClick(object sender, WpfMouseButtonEventArgs e)
+    private void ObsidianNotesList_DoubleTapped(object? sender, TappedEventArgs e)
     {
         if (ObsidianNotesList.SelectedItem is ObsidianNoteRow row)
         {

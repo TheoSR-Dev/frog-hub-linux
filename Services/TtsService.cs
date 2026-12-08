@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Media;
+using System.Runtime.Versioning;
 using System.Speech.Synthesis;
 using System.Text;
 using System.Threading;
@@ -11,11 +11,16 @@ using FrogHub.Models;
 
 namespace FrogHub.Services;
 
+/// <summary>
+/// Cross-platform TTS engine:
+/// - Piper local neural TTS on Windows and Linux (when executable + ONNX model are available).
+/// - Fallback: Windows SAPI on Windows; espeak-ng / spd-say on Linux.
+/// </summary>
 public sealed class TtsService : IDisposable
 {
     private readonly object _sync = new();
     private SpeechSynthesizer? _synthesizer;
-    private SoundPlayer? _soundPlayer;
+    private Process? _activePlaybackProcess;
     private CancellationTokenSource? _cts;
 
     public void SpeakAsync(FrogConfig config, string text)
@@ -42,9 +47,18 @@ public sealed class TtsService : IDisposable
                     return;
                 }
 
-                if (!cts.IsCancellationRequested)
+                if (cts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (OperatingSystem.IsWindows())
                 {
                     SpeakWithWindowsSapi(cleanText);
+                }
+                else if (OperatingSystem.IsLinux())
+                {
+                    await SpeakWithLinuxFallbackAsync(config, cleanText, cts.Token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -66,31 +80,40 @@ public sealed class TtsService : IDisposable
             _cts?.Dispose();
             _cts = null;
 
-            try
+            if (_activePlaybackProcess is not null)
             {
-                _soundPlayer?.Stop();
-                _soundPlayer?.Dispose();
-                _soundPlayer = null;
-            }
-            catch
-            {
-                // Ignore.
+                try
+                {
+                    if (!_activePlaybackProcess.HasExited)
+                    {
+                        _activePlaybackProcess.Kill(entireProcessTree: true);
+                    }
+                }
+                catch { /* ignore */ }
+                _activePlaybackProcess.Dispose();
+                _activePlaybackProcess = null;
             }
 
-            try
+            if (OperatingSystem.IsWindows())
             {
-                _synthesizer?.SpeakAsyncCancelAll();
-            }
-            catch
-            {
-                // Ignore.
+                try
+                {
+                    NativeMethods.PlaySound(null, IntPtr.Zero, 0);
+                }
+                catch { /* ignore */ }
+
+                try
+                {
+                    _synthesizer?.SpeakAsyncCancelAll();
+                }
+                catch { /* ignore */ }
             }
         }
     }
 
     private async Task<bool> TrySpeakWithPiperAsync(FrogConfig config, string text, CancellationToken ct)
     {
-        var piperExe = ConfigService.ResolvePath(config.PiperExecutablePath);
+        var piperExe = PlatformProcess.FindExecutable(config.PiperExecutablePath, "piper");
         var modelPath = ConfigService.ResolvePath(config.PiperModelPath);
         if (string.IsNullOrWhiteSpace(piperExe) || !File.Exists(piperExe) ||
             string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
@@ -103,13 +126,16 @@ public sealed class TtsService : IDisposable
         {
             var psi = new ProcessStartInfo(piperExe)
             {
-                Arguments = $"--model \"{modelPath}\" --output_file \"{tempWav}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
                 RedirectStandardError = true,
                 StandardInputEncoding = Encoding.UTF8
             };
+            psi.ArgumentList.Add("--model");
+            psi.ArgumentList.Add(modelPath);
+            psi.ArgumentList.Add("--output_file");
+            psi.ArgumentList.Add(tempWav);
 
             using var proc = Process.Start(psi);
             if (proc is null)
@@ -133,23 +159,11 @@ public sealed class TtsService : IDisposable
                 return true;
             }
 
-            var player = new SoundPlayer(tempWav);
-            lock (_sync)
-            {
-                _soundPlayer = player;
-            }
-
-            player.PlaySync();
+            await PlayWavFileAsync(tempWav, ct).ConfigureAwait(false);
             return true;
         }
         finally
         {
-            lock (_sync)
-            {
-                _soundPlayer?.Dispose();
-                _soundPlayer = null;
-            }
-
             if (File.Exists(tempWav))
             {
                 try { File.Delete(tempWav); } catch { /* ignore */ }
@@ -157,6 +171,83 @@ public sealed class TtsService : IDisposable
         }
     }
 
+    private async Task PlayWavFileAsync(string wavPath, CancellationToken ct)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            NativeMethods.PlaySound(wavPath, IntPtr.Zero, NativeMethods.SND_FILENAME | NativeMethods.SND_SYNC);
+            return;
+        }
+
+        var player = PlatformProcess.FindExecutable("paplay", "pw-play", "aplay");
+        if (string.IsNullOrWhiteSpace(player))
+        {
+            return;
+        }
+
+        await RunTrackedProcessAsync(player, [wavPath], ct).ConfigureAwait(false);
+    }
+
+    private async Task SpeakWithLinuxFallbackAsync(FrogConfig config, string text, CancellationToken ct)
+    {
+        var lang = string.IsNullOrWhiteSpace(config.WhisperLanguage) ? "fr" : config.WhisperLanguage.Trim();
+        var espeak = PlatformProcess.FindExecutable("espeak-ng", "espeak");
+        if (!string.IsNullOrWhiteSpace(espeak))
+        {
+            await RunTrackedProcessAsync(espeak, ["-v", lang, text], ct).ConfigureAwait(false);
+            return;
+        }
+
+        var spdSay = PlatformProcess.FindExecutable("spd-say");
+        if (!string.IsNullOrWhiteSpace(spdSay))
+        {
+            await RunTrackedProcessAsync(spdSay, ["-w", "-l", lang, text], ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RunTrackedProcessAsync(string exe, string[] args, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true
+        };
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        var proc = Process.Start(psi);
+        if (proc is null)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            _activePlaybackProcess = proc;
+        }
+
+        try
+        {
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_sync)
+            {
+                if (ReferenceEquals(_activePlaybackProcess, proc))
+                {
+                    _activePlaybackProcess = null;
+                }
+            }
+
+            proc.Dispose();
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
     private void SpeakWithWindowsSapi(string text)
     {
         SpeechSynthesizer synth;
@@ -186,10 +277,13 @@ public sealed class TtsService : IDisposable
     public void Dispose()
     {
         Stop();
-        lock (_sync)
+        if (OperatingSystem.IsWindows())
         {
-            _synthesizer?.Dispose();
-            _synthesizer = null;
+            lock (_sync)
+            {
+                _synthesizer?.Dispose();
+                _synthesizer = null;
+            }
         }
     }
 }

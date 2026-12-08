@@ -1,0 +1,550 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FrogHub.UI.FrogHudWindow"
+        SystemDecorations="None"
+        TransparencyLevelHint="Transparent"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        CanResize="False"
+        SizeToContent="WidthAndHeight"
+        DragDrop.AllowDrop="True">
+    <Window.Styles>
+        <Style Selector="Button.hud">
+            <Setter Property="Background" Value="#1410B981" />
+            <Setter Property="Foreground" Value="#D1FAE5" />
+            <Setter Property="BorderBrush" Value="#5510B981" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="FontFamily" Value="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.hud:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#3010B981" />
+            <Setter Property="BorderBrush" Value="#AA34D399" />
+            <Setter Property="Foreground" Value="#ECFDF5" />
+        </Style>
+        <Style Selector="Button.primary">
+            <Setter Property="Background" Value="#10B981" />
+            <Setter Property="Foreground" Value="#04100C" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="BorderBrush" Value="#34D399" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="FontFamily" Value="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#34D399" />
+            <Setter Property="Foreground" Value="#04100C" />
+        </Style>
+        <Style Selector="Button.amber">
+            <Setter Property="Background" Value="#28F59E0B" />
+            <Setter Property="Foreground" Value="#FDE68A" />
+            <Setter Property="BorderBrush" Value="#99F59E0B" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="FontFamily" Value="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="ListBox.hudlist ListBoxItem">
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+        </Style>
+        <Style Selector="ListBox.hudlist ListBoxItem:selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="#2D10B981" />
+        </Style>
+        <Style Selector="ListBox.hudlist ListBoxItem:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#1E10B981" />
+        </Style>
+    </Window.Styles>
+
+    <Grid x:Name="RootGrid" Margin="14,10,14,16">
+        <!-- 1. AMBIENT CLIPBOARD TOAST -->
+        <Border x:Name="AmbientToastPanel"
+                IsVisible="False"
+                MaxWidth="540"
+                Background="#F0050E0B"
+                BorderBrush="#8810B981"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="12,9"
+                BoxShadow="0 4 22 0 #B8000000">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
+                <ContentControl x:Name="ToastFrogMarkHost" Margin="0,0,4,0" VerticalAlignment="Center" />
+                <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+                    <TextBlock Text="F.R.O.G. // PRESSE-PAPIERS"
+                               Foreground="#34D399"
+                               FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
+                               FontSize="10"
+                               FontWeight="Bold" />
+                    <TextBlock x:Name="ToastPreviewText"
+                               Foreground="#ECFDF5"
+                               FontSize="12"
+                               MaxWidth="220"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Button x:Name="ToastAskBtn"
+                        Content="Analyser IA"
+                        Classes="primary"
+                        Click="ToastAskBtn_Click" />
+                <Button x:Name="ToastNoteBtn"
+                        Content="Note Obsidian"
+                        Classes="hud"
+                        Click="ToastNoteBtn_Click" />
+                <Button Content="✕"
+                        Classes="hud"
+                        Padding="7,4"
+                        Click="ToastCloseBtn_Click" />
+            </StackPanel>
+        </Border>
+
+        <!-- 2. COMPACT + COMMAND CENTER TACTICAL HUD -->
+        <Border x:Name="HudShell"
+                Width="750"
+                Background="#F3050C0A"
+                BorderBrush="#7710B981"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="14,12"
+                BoxShadow="0 6 28 0 #CC000000">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+
+                <!-- TOP TELEMETRY STRIP -->
+                <Grid Grid.Row="0" Margin="0,0,0,10" ColumnDefinitions="Auto,*,Auto">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="StatusPulseBadge"
+                                Width="30"
+                                Height="30"
+                                CornerRadius="8"
+                                Background="#1C10B981"
+                                BorderBrush="#6634D399"
+                                BorderThickness="1"
+                                Margin="0,0,9,0">
+                            <ContentControl x:Name="HudFrogMarkHost" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="F.R.O.G. // TACTICAL HUB"
+                                       Foreground="#ECFDF5"
+                                       FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
+                                       FontSize="12.5"
+                                       FontWeight="Bold" />
+                            <TextBlock x:Name="StatusLabel"
+                                       Text="PRÊT · TAB = COMMAND CENTER"
+                                       Foreground="#94C5B4"
+                                       FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
+                                       FontSize="10.5"
+                                       MaxWidth="280"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Telemetry Pills -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="5">
+                        <Border Background="#1110B981" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="5" Padding="7,3">
+                            <TextBlock x:Name="CpuPillText" Text="CPU --%" Foreground="#A7F3D0" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" VerticalAlignment="Center" />
+                        </Border>
+                        <Border Background="#1110B981" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="5" Padding="7,3">
+                            <TextBlock x:Name="RamPillText" Text="RAM --%" Foreground="#A7F3D0" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" VerticalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="BatteryPillBorder" Background="#1110B981" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="5" Padding="7,3">
+                            <TextBlock x:Name="BatteryPillText" Text="BAT --%" Foreground="#A7F3D0" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" VerticalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="PomoPillBorder" IsVisible="False" Background="#24F59E0B" BorderBrush="#88F59E0B" BorderThickness="1" CornerRadius="5" Padding="7,3">
+                            <TextBlock x:Name="PomoPillText" Text="25:00" Foreground="#FDE68A" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center" />
+                        </Border>
+                        <Button x:Name="LmStatusBtn"
+                                Content="LM: ..."
+                                Classes="hud"
+                                Padding="7,3"
+                                FontSize="10.5"
+                                ToolTip.Tip="Vérifier ou démarrer LM Studio (:1234)"
+                                Click="LmStatusBtn_Click" />
+                        <Button x:Name="CmdCenterToggleBtn"
+                                Content="CMD CENTER ▾"
+                                Classes="hud"
+                                Padding="8,3"
+                                FontSize="10.5"
+                                ToolTip.Tip="Basculer Command Center (Tab)"
+                                Click="CmdCenterToggleBtn_Click" />
+                        <Button Content="⚙"
+                                Classes="hud"
+                                Padding="7,3"
+                                FontSize="11.5"
+                                ToolTip.Tip="Réglages F.R.O.G."
+                                Click="SettingsBtn_Click" />
+                        <Button Content="✕"
+                                Classes="hud"
+                                Padding="7,3"
+                                FontSize="11"
+                                Click="CloseBtn_Click" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- INPUT BAR + QUICK ACTIONS -->
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto">
+                    <Border Grid.Column="0"
+                            Background="#CC081511"
+                            BorderBrush="#6610B981"
+                            BorderThickness="1"
+                            CornerRadius="7"
+                            Padding="6,2">
+                        <TextBox x:Name="PromptInput"
+                                 Watermark="Commande IA, app, note Obsidian, « = 2*pi*5 », « mode cours »..."
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="#ECFDF5"
+                                 CaretBrush="#34D399"
+                                 FontSize="13"
+                                 AcceptsReturn="False"
+                                 VerticalAlignment="Center"
+                                 TextChanged="PromptInput_TextChanged" />
+                    </Border>
+
+                    <Button x:Name="MicBtn"
+                            Grid.Column="1"
+                            Content="🎙"
+                            Classes="hud"
+                            Margin="6,0,0,0"
+                            Padding="10,7"
+                            ToolTip.Tip="Maintenir pour dicter (ou CLI --ptt-toggle)" />
+
+                    <Button Grid.Column="2"
+                            Content="📷"
+                            Classes="hud"
+                            Margin="6,0,0,0"
+                            Padding="10,7"
+                            ToolTip.Tip="Capture d'écran (Ctrl+Shift+S)"
+                            Click="CaptureBtn_Click" />
+
+                    <Button Grid.Column="3"
+                            Content="ENVOYER"
+                            Classes="primary"
+                            Margin="6,0,0,0"
+                            Padding="12,7"
+                            Click="SendBtn_Click" />
+                </Grid>
+
+                <!-- INSTANT UNIVERSAL SEARCH RESULTS -->
+                <Border x:Name="SearchResultsPanel"
+                        Grid.Row="2"
+                        IsVisible="False"
+                        Margin="0,7,0,0"
+                        Background="#E806120E"
+                        BorderBrush="#4410B981"
+                        BorderThickness="1"
+                        CornerRadius="7"
+                        Padding="4">
+                    <ListBox x:Name="SearchResultsList"
+                             Classes="hudlist"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             MaxHeight="210"
+                             Foreground="#ECFDF5"
+                             PointerReleased="SearchResultsList_PointerReleased"
+                             KeyDown="SearchResultsList_KeyDown">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <Border Background="#2210B981" BorderBrush="#6634D399" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,9,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Badge}" Foreground="#34D399" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10" FontWeight="Bold" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" Foreground="#ECFDF5" FontSize="12.5" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Subtitle}" Foreground="#82B4A2" FontSize="10.5" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
+
+                <!-- ATTACHMENTS BAR -->
+                <ItemsControl x:Name="AttachmentsControl" Grid.Row="3" IsVisible="False" Margin="0,7,0,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="#1810B981" BorderBrush="#5510B981" BorderThickness="1" CornerRadius="6" Padding="7,4" Margin="0,0,6,4">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Text="📎" Foreground="#34D399" FontSize="11" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding DisplayName}" Foreground="#D1FAE5" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="11" VerticalAlignment="Center" />
+                                    <Button Content="✕" Tag="{Binding}" Padding="4,0" FontSize="10" Classes="hud" Click="RemoveAttachmentBtn_Click" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- AI RESPONSE AREA -->
+                <Border x:Name="ResponsePanel"
+                        Grid.Row="4"
+                        IsVisible="False"
+                        Margin="0,8,0,0"
+                        Background="#D8071510"
+                        BorderBrush="#4410B981"
+                        BorderThickness="1"
+                        CornerRadius="7"
+                        Padding="10,8">
+                    <ScrollViewer MaxHeight="165" VerticalScrollBarVisibility="Auto">
+                        <TextBox x:Name="ResponseTextBox"
+                                 IsReadOnly="True"
+                                 TextWrapping="Wrap"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="#ECFDF5"
+                                 FontSize="12.5" />
+                    </ScrollViewer>
+                </Border>
+
+                <!-- AMBER APPROVAL QUEUE & ANTIGRAVITY ESCALATION -->
+                <Border x:Name="ApprovalPanel"
+                        Grid.Row="5"
+                        IsVisible="False"
+                        Margin="0,8,0,0"
+                        Background="#1AF59E0B"
+                        BorderBrush="#99F59E0B"
+                        BorderThickness="1"
+                        CornerRadius="7"
+                        Padding="10,8">
+                    <StackPanel>
+                        <TextBlock x:Name="ApprovalHeaderText"
+                                   Text="FILE D'APPROBATION // ACTION REQUISE"
+                                   Foreground="#FCD34D"
+                                   FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
+                                   FontSize="10.5"
+                                   FontWeight="Bold"
+                                   Margin="0,0,0,5" />
+                        <TextBlock x:Name="ApprovalSummaryText"
+                                   Foreground="#FEF3C7"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,7" />
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <Button x:Name="ConfirmActionsBtn"
+                                    Content="EXÉCUTER"
+                                    Classes="amber"
+                                    Click="ConfirmActionsBtn_Click" />
+                            <Button x:Name="AntigravityBtn"
+                                    Content="OUVRIR DANS ANTIGRAVITY"
+                                    Classes="primary"
+                                    Click="AntigravityBtn_Click" />
+                            <Button x:Name="DismissApprovalBtn"
+                                    Content="IGNORER"
+                                    Classes="hud"
+                                    Click="DismissApprovalBtn_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 3. COMMAND CENTER EXPANDED MATRIX -->
+                <Border x:Name="CommandCenterPanel"
+                        Grid.Row="6"
+                        IsVisible="False"
+                        Margin="0,10,0,0"
+                        BorderBrush="#3A10B981"
+                        BorderThickness="0,1,0,0"
+                        Padding="0,10,0,0">
+                    <Grid RowDefinitions="Auto,Auto,245">
+
+                        <!-- RADIAL GAUGES ROW -->
+                        <UniformGrid Grid.Row="0" Columns="4" Margin="0,0,0,10">
+                            <!-- CPU Gauge -->
+                            <Border Background="#AA081612" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,6,0">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Grid Width="68" Height="68">
+                                        <Ellipse Stroke="#1F10B981" StrokeThickness="6" />
+                                        <Path x:Name="CpuArcPath" Stroke="#34D399" StrokeThickness="6" StrokeLineCap="Round" />
+                                        <TextBlock x:Name="CpuGaugeValue" Text="0%" Foreground="#ECFDF5" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock Text="CPU" Foreground="#86B9A6" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- RAM Gauge -->
+                            <Border Background="#AA081612" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="8" Padding="8" Margin="3,0,3,0">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Grid Width="68" Height="68">
+                                        <Ellipse Stroke="#1F10B981" StrokeThickness="6" />
+                                        <Path x:Name="RamArcPath" Stroke="#10B981" StrokeThickness="6" StrokeLineCap="Round" />
+                                        <TextBlock x:Name="RamGaugeValue" Text="0%" Foreground="#ECFDF5" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock x:Name="RamGaugeSub" Text="RAM" Foreground="#86B9A6" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Battery Gauge -->
+                            <Border Background="#AA081612" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="8" Padding="8" Margin="3,0,3,0">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Grid Width="68" Height="68">
+                                        <Ellipse Stroke="#1F10B981" StrokeThickness="6" />
+                                        <Path x:Name="BatArcPath" Stroke="#38BDF8" StrokeThickness="6" StrokeLineCap="Round" />
+                                        <TextBlock x:Name="BatGaugeValue" Text="AC" Foreground="#ECFDF5" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock x:Name="BatGaugeSub" Text="SECTEUR" Foreground="#86B9A6" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Pomodoro Gauge + Controls -->
+                            <Border Background="#AA081612" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="8" Padding="8" Margin="6,0,0,0">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Grid Width="68" Height="68">
+                                        <Ellipse Stroke="#22F59E0B" StrokeThickness="6" />
+                                        <Path x:Name="PomoArcPath" Stroke="#F59E0B" StrokeThickness="6" StrokeLineCap="Round" />
+                                        <TextBlock x:Name="PomoGaugeValue" Text="PRÊT" Foreground="#FDE68A" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,0" Spacing="3">
+                                        <Button Content="25m" Classes="hud" Padding="5,1" FontSize="10" Click="Pomo25Btn_Click" />
+                                        <Button Content="5m" Classes="hud" Padding="5,1" FontSize="10" Click="Pomo5Btn_Click" />
+                                        <Button Content="⏯" Classes="hud" Padding="5,1" FontSize="10" Click="PomoPauseBtn_Click" />
+                                        <Button Content="⏹" Classes="hud" Padding="5,1" FontSize="10" Click="PomoStopBtn_Click" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <!-- TABS HEADER -->
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8" Spacing="6">
+                            <Button x:Name="TabModesBtn" Content="HUB &amp; MODES" Classes="primary" Click="TabModesBtn_Click" />
+                            <Button x:Name="TabClipBtn" Content="PRESSE-PAPIERS" Classes="hud" Click="TabClipBtn_Click" />
+                            <Button x:Name="TabObsidianBtn" Content="OBSIDIAN" Classes="hud" Click="TabObsidianBtn_Click" />
+                            <Button x:Name="TabLogBtn" Content="ACTIVITÉ" Classes="hud" Click="TabLogBtn_Click" />
+                        </StackPanel>
+
+                        <!-- TAB 1: WORKSPACES + MEDIA -->
+                        <Grid x:Name="TabModesPanel" Grid.Row="2" RowDefinitions="*,Auto">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="WorkspacesItems">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="2" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Margin="0,0,6,6" Tag="{Binding}" Classes="hud" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,10" Click="WorkspaceCard_Click">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Name}" Foreground="#34D399" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="13" FontWeight="Bold" />
+                                                    <TextBlock Text="{Binding Subtitle}" Foreground="#D1FAE5" FontSize="11.5" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+
+                            <Border Grid.Row="1" Background="#AA081612" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="7" Padding="10,7" Margin="0,6,0,0">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Text="MÉDIA &amp; AUDIO" Foreground="#34D399" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <Button Content="⏮" Classes="hud" Padding="8,3" Click="MediaPrevBtn_Click" />
+                                        <Button Content="⏯" Classes="hud" Padding="8,3" Click="MediaPlayBtn_Click" />
+                                        <Button Content="⏭" Classes="hud" Padding="8,3" Click="MediaNextBtn_Click" />
+                                        <Button Content="🔇" Classes="hud" Padding="8,3" Click="MediaMuteBtn_Click" />
+                                    </StackPanel>
+                                    <Slider x:Name="VolumeSlider"
+                                            Grid.Column="1"
+                                            Minimum="0"
+                                            Maximum="100"
+                                            Margin="14,0"
+                                            VerticalAlignment="Center"
+                                            ValueChanged="VolumeSlider_ValueChanged" />
+                                    <TextBlock x:Name="VolumeLabel" Grid.Column="2" Text="--%" Foreground="#A7F3D0" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="11" VerticalAlignment="Center" Width="38" TextAlignment="Right" />
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <!-- TAB 2: CLIPBOARD HISTORY -->
+                        <Grid x:Name="TabClipPanel" Grid.Row="2" IsVisible="False" RowDefinitions="Auto,*">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6" Spacing="12">
+                                <TextBlock Text="COFFRE PRESSE-PAPIERS (20 RÉCENTS + ÉPINGLES)" Foreground="#86B9A6" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" VerticalAlignment="Center" />
+                                <Button Content="PURGER NON ÉPINGLÉS" Classes="hud" Padding="8,3" FontSize="10.5" Click="ClearClipboardBtn_Click" />
+                            </StackPanel>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="ClipboardItemsControl">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#AA081612" BorderBrush="#2E10B981" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,5">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                        <TextBlock Text="{Binding PinBadge}" Foreground="#F59E0B" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Preview}" Foreground="#ECFDF5" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                                        <Button Content="📌" Tag="{Binding}" Classes="hud" Padding="6,3" ToolTip.Tip="Épingler / Désépingler" Click="ClipPinBtn_Click" />
+                                                        <Button Content="Copier" Tag="{Binding}" Classes="hud" Padding="7,3" Click="ClipCopyBtn_Click" />
+                                                        <Button Content="IA" Tag="{Binding}" Classes="primary" Padding="7,3" Click="ClipAskBtn_Click" />
+                                                        <Button Content="Note" Tag="{Binding}" Classes="hud" Padding="7,3" Click="ClipNoteBtn_Click" />
+                                                        <Button Content="✕" Tag="{Binding}" Classes="hud" Padding="6,3" Click="ClipDelBtn_Click" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- TAB 3: OBSIDIAN NOTES + COMPOSER -->
+                        <Grid x:Name="TabObsidianPanel" Grid.Row="2" IsVisible="False" RowDefinitions="Auto,*">
+                            <Grid Margin="0,0,0,7" ColumnDefinitions="*,Auto">
+                                <Border Background="#CC081511" BorderBrush="#5510B981" BorderThickness="1" CornerRadius="6" Padding="6,2">
+                                    <TextBox x:Name="QuickObsidianInput"
+                                             Watermark="Saisis une note rapide pour ton Inbox Obsidian..."
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             Foreground="#ECFDF5"
+                                             CaretBrush="#34D399"
+                                             FontSize="12" />
+                                </Border>
+                                <Button Grid.Column="1" Content="+ NOTE INBOX" Classes="primary" Margin="6,0,0,0" Click="QuickObsidianSendBtn_Click" />
+                            </Grid>
+                            <ListBox x:Name="ObsidianNotesList"
+                                     Grid.Row="1"
+                                     Background="#AA081612"
+                                     BorderBrush="#2E10B981"
+                                     BorderThickness="1"
+                                     Foreground="#ECFDF5"
+                                     DoubleTapped="ObsidianNotesList_DoubleTapped">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="2">
+                                            <TextBlock Text="◈ " Foreground="#A855F7" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" />
+                                            <TextBlock Text="{Binding RelativePath}" Foreground="#D1FAE5" FontSize="12" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- TAB 4: ACTIVITY FEED -->
+                        <ScrollViewer x:Name="TabLogPanel" Grid.Row="2" IsVisible="False" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="ActivityLogControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#88071410" BorderBrush="#2210B981" BorderThickness="1" CornerRadius="4" Padding="7,4" Margin="0,0,0,4">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Category}" Foreground="#34D399" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="10.5" FontWeight="Bold" Width="86" />
+                                                <TextBlock Text="{Binding Message}" Foreground="#D1FAE5" FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace" FontSize="11" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

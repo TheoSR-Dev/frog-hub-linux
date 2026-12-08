@@ -1,20 +1,21 @@
-<Window x:Class="FrogHub.UI.CaptureOverlayWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        WindowStyle="None"
-        AllowsTransparency="True"
+        x:Class="FrogHub.UI.CaptureOverlayWindow"
+        SystemDecorations="None"
+        TransparencyLevelHint="Transparent"
         Background="#58040C09"
         Topmost="True"
         ShowInTaskbar="False"
-        ResizeMode="NoResize"
+        CanResize="False"
         Cursor="Cross">
     <Canvas x:Name="OverlayCanvas">
         <Border x:Name="SelectionRect"
-                Visibility="Collapsed"
+                IsVisible="False"
                 BorderBrush="#34D399"
                 BorderThickness="2"
-                Background="#2410B981"/>
-        <Border Canvas.Left="24" Canvas.Top="24"
+                Background="#2410B981" />
+        <Border Canvas.Left="24"
+                Canvas.Top="24"
                 Background="#E6050D0A"
                 BorderBrush="#8810B981"
                 BorderThickness="1"
@@ -22,8 +23,8 @@
                 Padding="12,7">
             <TextBlock Text="F.R.O.G. // VISION — GLISSER POUR CAPTURER UNE ZONE (ÉCHAP POUR ANNULER)"
                        Foreground="#D1FAE5"
-                       FontFamily="Consolas"
-                       FontSize="12"/>
+                       FontFamily="JetBrains Mono, DejaVu Sans Mono, Consolas, monospace"
+                       FontSize="12" />
         </Border>
     </Canvas>
 </Window>
